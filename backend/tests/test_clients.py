@@ -1,3 +1,6 @@
+CONTRACT = {"contract_type": "FULL_TIME", "contract_start": "2026-04-01"}
+
+
 
 def test_super_admin_can_create_client(api_client, test_context, auth_headers):
     response = api_client.post(
@@ -7,6 +10,7 @@ def test_super_admin_can_create_client(api_client, test_context, auth_headers):
             "company_name": "Automated Test Client",
             "address": "Hyderabad, Telangana",
             "notes": "Created by an isolated API test",
+            **CONTRACT,
         },
     )
 
@@ -22,6 +26,7 @@ def test_duplicate_client_name_is_rejected(
     headers = auth_headers(test_context["admin"])
     payload = {
         "company_name": "Duplicate Test Client",
+        **CONTRACT,
     }
 
     first_response = api_client.post(
@@ -47,7 +52,7 @@ def test_recruiter_cannot_create_client(
     response = api_client.post(
         "/clients/",
         headers=auth_headers(test_context["recruiter"]),
-        json={"company_name": "Recruiter Restricted Client"},
+        json={"company_name": "Recruiter Restricted Client", **CONTRACT},
     )
 
     assert response.status_code == 403
@@ -61,7 +66,7 @@ def test_vendor_cannot_create_client(
     response = api_client.post(
         "/clients/",
         headers=auth_headers(test_context["vendor"]),
-        json={"company_name": "Vendor Restricted Client"},
+        json={"company_name": "Vendor Restricted Client", **CONTRACT},
     )
 
     assert response.status_code == 403
@@ -75,7 +80,7 @@ def test_client_is_not_visible_to_another_organization(
     create_response = api_client.post(
         "/clients/",
         headers=auth_headers(test_context["admin"]),
-        json={"company_name": "Private Organization Client"},
+        json={"company_name": "Private Organization Client", **CONTRACT},
     )
     assert create_response.status_code == 201
 
@@ -97,7 +102,7 @@ def test_super_admin_can_update_client(
     create_response = api_client.post(
         "/clients/",
         headers=headers,
-        json={"company_name": "Client Before Update"},
+        json={"company_name": "Client Before Update", **CONTRACT},
     )
     assert create_response.status_code == 201
 
@@ -125,7 +130,7 @@ def test_super_admin_can_add_client_contact(
     create_response = api_client.post(
         "/clients/",
         headers=headers,
-        json={"company_name": "Contact Test Client"},
+        json={"company_name": "Contact Test Client", **CONTRACT},
     )
     assert create_response.status_code == 201
 
@@ -158,7 +163,7 @@ def test_super_admin_can_update_client_contact(
     create_response = api_client.post(
         "/clients/",
         headers=headers,
-        json={"company_name": "Contact Update Test Client"},
+        json={"company_name": "Contact Update Test Client", **CONTRACT},
     )
     assert create_response.status_code == 201
 
@@ -203,7 +208,7 @@ def test_updating_contact_with_null_contact_type_returns_422(
     client_response = api_client.post(
         "/clients/",
         headers=headers,
-        json={"company_name": "Null Contact Type Test Client"},
+        json={"company_name": "Null Contact Type Test Client", **CONTRACT},
     )
     assert client_response.status_code == 201
     client_id = client_response.json()["id"]

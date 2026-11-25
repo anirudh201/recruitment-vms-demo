@@ -1,9 +1,12 @@
 
+from datetime import date
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field, EmailStr
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.contracts import ContractType, check_contract
 from app.db_dependencies import get_db
 from app.dependencies import require_any_permission, require_permission
 from app.models import User, Vendor
@@ -17,6 +20,9 @@ class VendorCreate(BaseModel):
     contact_name: str | None = Field(default=None, max_length=200)
     contact_email: EmailStr | None = None
     contact_phone: str | None = Field(default=None, max_length=30)
+    contract_type: ContractType
+    contract_start: date
+    contract_end: date | None = None
 
 
 class VendorResponse(BaseModel):
@@ -28,6 +34,9 @@ class VendorResponse(BaseModel):
     contact_name: str | None
     contact_email: str | None
     contact_phone: str | None
+    contract_type: str | None = None
+    contract_start: date | None = None
+    contract_end: date | None = None
     is_active: bool
 
 
@@ -43,6 +52,9 @@ def create_vendor(
         contact_name=payload.contact_name,
         contact_email=str(payload.contact_email) if payload.contact_email else None,
         contact_phone=payload.contact_phone,
+        contract_type=payload.contract_type,
+        contract_start=payload.contract_start,
+        contract_end=check_contract(payload.contract_type, payload.contract_start, payload.contract_end),
         is_active=True,
     )
 
@@ -75,6 +87,9 @@ class VendorUpdate(BaseModel):
     contact_name: str | None = Field(default=None, max_length=200)
     contact_email: EmailStr | None = None
     contact_phone: str | None = Field(default=None, max_length=30)
+    contract_type: ContractType | None = None
+    contract_start: date | None = None
+    contract_end: date | None = None
     is_active: bool | None = None
 
 
@@ -93,7 +108,20 @@ def update_vendor(
     vendor = db.get(Vendor, vendor_id)
     if vendor is None or vendor.organization_id != current_user.organization_id:
         raise HTTPException(status_code=404, detail="Vendor not found")
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    changes = payload.model_dump(exclude_unset=True)
+    if "name" in changes and changes["name"] is not None:
+        changes["name"] = changes["name"].strip()
+        if not changes["name"]:
+            raise HTTPException(status_code=422, detail="Vendor name cannot be empty")
+    if "contact_email" in changes and changes["contact_email"] is not None:
+        changes["contact_email"] = str(changes["contact_email"])
+    if any(field in changes for field in ("contract_type", "contract_start", "contract_end")):
+        changes["contract_end"] = check_contract(
+            changes.get("contract_type", vendor.contract_type),
+            changes.get("contract_start", vendor.contract_start),
+            changes.get("contract_end", vendor.contract_end),
+        )
+    for field, value in changes.items():
         if field == "name" and value is None:
             continue
         setattr(vendor, field, value)

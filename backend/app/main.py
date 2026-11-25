@@ -14,6 +14,8 @@ from app.reports import router as reports_router
 from app.feedback import router as feedback_router
 from app.revenue import router as revenue_router
 from app.talent import router as talent_router
+from app.billing import router as billing_router
+from app.company import router as company_router
 
 # Websites allowed to call this API. On a hosted demo set CORS_ORIGINS to the site's
 # address, e.g. https://vms-demo.onrender.com (comma-separate several).
@@ -55,3 +57,5 @@ app.include_router(reports_router)
 app.include_router(feedback_router)
 app.include_router(revenue_router)
 app.include_router(talent_router)
+app.include_router(billing_router)
+app.include_router(company_router)

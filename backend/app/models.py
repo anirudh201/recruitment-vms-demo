@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from sqlalchemy import (
     Numeric,
@@ -13,6 +13,7 @@ from sqlalchemy import (
     Boolean,
     Table,
     Column,
+    Date,
     DateTime,
     Integer,
     Text,
@@ -55,6 +56,18 @@ class Organization(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(200), unique=True, nullable=False)
+    # LinkedIn follower count shown on the dashboard. LinkedIn does not let other sites read it,
+    # so the Super Admin types it in; the previous value is kept to show the growth.
+    linkedin_followers: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    linkedin_followers_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    linkedin_previous: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    linkedin_previous_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # "linkedin" = read automatically from the public page, "manual" = typed in by the Super Admin
+    linkedin_source: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    linkedin_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    linkedin_read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
 class Client(Base):
     __tablename__ = "clients"
     __table_args__ = (
@@ -76,6 +89,20 @@ class Client(Base):
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Fee DM&I charges this client, as a % of the hire's annual CTC (empty = the default, 8.33%)
     fee_percent: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
+    # Contract with the client. FULL_TIME = ongoing (no end date); FIXED_TERM needs an end date.
+    contract_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    contract_start: Mapped[date | None] = mapped_column(Date, nullable=True)
+    contract_end: Mapped[date | None] = mapped_column(Date, nullable=True)
+    # Details usually written in the signed agreement
+    gstin: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    pan_number: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    payment_terms: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    replacement_period: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    # The signed agreement file
+    agreement_file_name: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    agreement_file_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    agreement_content_type: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    agreement_uploaded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     is_active: Mapped[bool] = mapped_column(
         Boolean, default=True, server_default=text("true"), nullable=False
     )
@@ -96,7 +123,7 @@ class ClientContact(Base):
     __tablename__ = "client_contacts"
     __table_args__ = (
         CheckConstraint(
-            "contact_type IN ('HR', 'FINANCE', 'OTHER')",
+            "contact_type IN ('SPOC', 'HR', 'FINANCE', 'MANAGER', 'OTHER')",
             name="contact_type_valid",
         ),
     )
@@ -109,6 +136,7 @@ class ClientContact(Base):
     )
     contact_type: Mapped[str] = mapped_column(String(20), nullable=False)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
+    designation: Mapped[str | None] = mapped_column(String(200), nullable=True)
     email: Mapped[str | None] = mapped_column(String(320), nullable=True)
     phone: Mapped[str | None] = mapped_column(String(30), nullable=True)
     is_primary: Mapped[bool] = mapped_column(
@@ -199,6 +227,10 @@ class Vendor(Base):
     contact_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     contact_email: Mapped[str | None] = mapped_column(String(320), nullable=True)
     contact_phone: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    # Empanelment contract with the partner (same rules as client contracts)
+    contract_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    contract_start: Mapped[date | None] = mapped_column(Date, nullable=True)
+    contract_end: Mapped[date | None] = mapped_column(Date, nullable=True)
     is_active: Mapped[bool] = mapped_column(
     Boolean, default=True, server_default=text("true"), nullable=False
    )
@@ -328,11 +360,13 @@ CANDIDATE_STATUSES = (
     "Screening",
     "Shortlisted",
     "Sent to Client",
+    "On Hold",
     "Interview Scheduled",
     "Selected",
     "Offer Accepted",
     "Joined",
     "Rejected",
+    "Duplicate",
     "Withdrawn",
     "Offer Declined",
 )
@@ -410,9 +444,9 @@ class CandidateSubmission(Base):
             name="uq_candidate_submissions_candidate_job",
         ),
         CheckConstraint(
-            "status IN ('Submitted', 'Screening', 'Shortlisted', 'Sent to Client', "
+            "status IN ('Submitted', 'Screening', 'Shortlisted', 'Sent to Client', 'On Hold', "
             "'Interview Scheduled', 'Selected', 'Offer Accepted', 'Joined', "
-            "'Rejected', 'Withdrawn', 'Offer Declined')",
+            "'Rejected', 'Duplicate', 'Withdrawn', 'Offer Declined')",
             name="candidate_submission_status_valid",
         ),
     )
@@ -453,6 +487,14 @@ class CandidateSubmission(Base):
     resume_file_name: Mapped[str | None] = mapped_column(String(300), nullable=True)
     resume_file_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
     resume_content_type: Mapped[str | None] = mapped_column(String(150), nullable=True)
+    # Billing (for joined candidates): TO_BILL -> INVOICED -> PAID
+    invoice_status: Mapped[str] = mapped_column(
+        String(20), default="TO_BILL", server_default=text("'TO_BILL'"), nullable=False
+    )
+    invoice_number: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    invoice_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    payment_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    billing_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),

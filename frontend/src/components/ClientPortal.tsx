@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import CompanyCard from './CompanyCard'
 import { LoadingNote, Skeleton, SkeletonCards, Spinner } from './Loading'
 import {
   fetchSubmissionResume,
@@ -15,10 +16,10 @@ import { formatDate, formatDateTime } from '../dashboardStats'
 // Where a candidate is, from the client's point of view.
 export type ClientTab = 'review' | 'interview' | 'selected' | 'closed' | 'all'
 const TAB_STATUSES: Record<Exclude<ClientTab, 'all'>, string[]> = {
-  review: ['Sent to Client'],
+  review: ['Sent to Client', 'On Hold'],
   interview: ['Interview Scheduled'],
   selected: ['Selected', 'Offer Accepted', 'Joined'],
-  closed: ['Rejected', 'Withdrawn', 'Offer Declined'],
+  closed: ['Rejected', 'Duplicate', 'Withdrawn', 'Offer Declined'],
 }
 const TAB_LABEL: Record<ClientTab, string> = {
   review: 'Awaiting your review',
@@ -30,6 +31,7 @@ const TAB_LABEL: Record<ClientTab, string> = {
 // Mirrors the backend rule: what the client may decide from each status.
 const DECISIONS: Record<string, ClientDecisionValue[]> = {
   'Sent to Client': ['Interview Scheduled', 'Selected', 'Rejected'],
+  'On Hold': ['Interview Scheduled', 'Selected', 'Rejected'],
   'Interview Scheduled': ['Selected', 'Rejected'],
 }
 const DECISION_LABEL: Record<ClientDecisionValue, string> = {
@@ -45,7 +47,7 @@ const experience = (job: Job) =>
   job.min_experience == null ? null : job.max_experience != null ? `${job.min_experience}-${job.max_experience} yrs` : `${job.min_experience}+ yrs`
 
 function StatusTag({ status }: { status: string }) {
-  return <span className={`cp-tag cp-tag-${tabOf(status)}`}>{status === 'Sent to Client' ? 'Awaiting review' : status}</span>
+  return <span className={`cp-tag cp-tag-${tabOf(status)}`}>{status === 'Sent to Client' ? 'Awaiting review' : status === 'On Hold' ? 'On hold' : status === 'Duplicate' ? 'Duplicate profile' : status}</span>
 }
 
 // ---------------------------------------------------------------------------
@@ -53,12 +55,14 @@ function StatusTag({ status }: { status: string }) {
 // ---------------------------------------------------------------------------
 
 export function ClientOverview({
+  token,
   me,
   jobs,
   submissions,
   loading,
   onOpenCandidates,
 }: {
+  token: string | null
   me: Me
   jobs: Job[]
   submissions: CandidateSubmission[]
@@ -78,6 +82,7 @@ export function ClientOverview({
         <h1>Welcome{me.client_name ? `, ${me.client_name}` : ''}</h1>
         <p>Candidates shortlisted for your open positions by your recruitment partner.</p>
       </header>
+      {token && <div className="co-row"><CompanyCard token={token} /></div>}
       <section className="welcome-card jobs-card cd-card cp-card pr-page">
         <div className="cp-tiles">
           <div className="cp-tile cp-tile-static">

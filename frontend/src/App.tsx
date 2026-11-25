@@ -8,6 +8,11 @@ import PartnerRequirementsPage from './components/PartnerRequirementsPage'
 import UsersPage from './components/UsersPage'
 import ProfilePage from './components/ProfilePage'
 import ReportsPage from './components/ReportsPage'
+import BillingPage from './components/BillingPage'
+import ClientFormPanel from './components/ClientFormPanel'
+import VendorFormPanel from './components/VendorFormPanel'
+import { ContractSummary } from './components/contracts'
+import { CONTACT_TYPE_LABELS, CONTACT_TYPE_OPTIONS } from './components/contractUtils'
 import TalentVaultPage from './components/TalentVaultPage'
 import FeedbackButton from './components/FeedbackButton'
 import FeedbackPage from './components/FeedbackPage'
@@ -24,8 +29,6 @@ import { formatCtc } from './positionFormat'
 import { ClientCandidatesPage, ClientJobsPage, ClientOverview, type ClientTab } from './components/ClientPortal'
 import JobJDModal from './components/JobJDModal'
 import {
-  createClient,
-  createVendor,
   createClientContact,
   getClients,
   getJobs,
@@ -50,16 +53,15 @@ import {
   updateJob,
   parseJobDescription,
   uploadJobJDFile,
-  updateClient,
   updateClientContact,
+  fetchClientAgreement,
   type CandidatePermissions,
   type JobAssignment,
   type Me,
   type CandidateSubmission,
   type Client,
   type ClientContact,
-  type CreateClientContactInput,
-  type CreateVendorInput,
+  type ContactType,
   type Job,
   type Vendor,
   type CreateJobInput,
@@ -98,6 +100,8 @@ function forgetStoredToken() {
 // user signs in through the right door (and lets you share links like …/#client).
 type LoginRole = 'team' | 'partner' | 'client'
 const LOGIN_ROLE_KEY = 'vms_login_role'
+// Google Form that new staffing partners fill in to apply for empanelment
+const VENDOR_EMPANELMENT_FORM = 'https://docs.google.com/forms/d/e/1FAIpQLSdkMABUrj0JeAHi2e2FOTsv4MPUwCqarXf9a5iQudsDn-ItTA/viewform'
 const LOGIN_TABS: Array<{ role: LoginRole; label: string; intro: string }> = [
   { role: 'team', label: 'Team', intro: 'Sign in to manage jobs, candidates, partners and clients.' },
   { role: 'partner', label: 'Partner', intro: 'Channel partners: sign in to see your assigned requirements and submit candidates.' },
@@ -119,49 +123,21 @@ function initialLoginRole(): LoginRole {
 
 const NO_CANDIDATE_PERMISSIONS: CandidatePermissions = { can_submit: false, can_update_status: false, is_vendor_user: false, can_see_clients: true }
 
-type Page = 'dashboard' | 'jobs' | 'clients' | 'vendors' | 'candidates' | 'talent' | 'users' | 'profile' | 'reports' | 'feedback'
+type Page = 'dashboard' | 'jobs' | 'clients' | 'vendors' | 'candidates' | 'talent' | 'users' | 'profile' | 'reports' | 'feedback' | 'billing'
  
-type VendorForm = {
-  name: string
-  contact_name: string
-  contact_email: string
-  contact_phone: string
-}
-
-const emptyVendorForm: VendorForm = {
-  name: '',
-  contact_name: '',
-  contact_email: '',
-  contact_phone: '',
-}
-
-type ClientForm = {
-  company_name: string
-  address: string
-  notes: string
-  fee_percent: string
-  is_active: boolean
-}
-
 type ContactForm = {
-  contact_type: 'HR' | 'FINANCE' | 'OTHER'
+  contact_type: ContactType
   name: string
+  designation: string
   email: string
   phone: string
   is_primary: boolean
 }
 
-const emptyClientForm: ClientForm = {
-  fee_percent: '',
-  company_name: '',
-  address: '',
-  notes: '',
-  is_active: true,
-}
-
 const emptyContactForm: ContactForm = {
-  contact_type: 'HR',
+  contact_type: 'SPOC',
   name: '',
+  designation: '',
   email: '',
   phone: '',
   is_primary: true,
@@ -268,8 +244,8 @@ function App() {
           status: 'draft',
         })
 
-  const [vendorForm, setVendorForm] =
-  useState<VendorForm>(emptyVendorForm)
+  // partner being edited in the vendor form (null = registering a new one)
+  const [editingVendor, setEditingVendor] = useState<Vendor | null>(null)
   const [clients, setClients] = useState<Client[]>([])
  
   const [clientSearch, setClientSearch] = useState('')
@@ -295,10 +271,6 @@ function App() {
 
   const [showClientForm, setShowClientForm] = useState(false)
   const [editingClientId, setEditingClientId] = useState<number | null>(null)
-  const [clientForm, setClientForm] =
-    useState<ClientForm>(emptyClientForm)
-  const [initialContact, setInitialContact] =
-    useState<ContactForm>(emptyContactForm)
 
   const [editingContact, setEditingContact] = useState<{
     clientId: number
@@ -478,8 +450,6 @@ function App() {
 
   function startAddClient() {
     setEditingClientId(null)
-    setClientForm(emptyClientForm)
-    setInitialContact(emptyContactForm)
     setShowClientForm(true)
     setEditingContact(null)
     setError(null)
@@ -488,13 +458,6 @@ function App() {
 
   function startEditClient(client: Client) {
     setEditingClientId(client.id)
-    setClientForm({
-      company_name: client.company_name,
-      address: client.address ?? '',
-      notes: client.notes ?? '',
-      fee_percent: client.fee_percent != null ? String(client.fee_percent) : '',
-      is_active: client.is_active,
-    })
     setShowClientForm(true)
     setEditingContact(null)
     setError(null)
@@ -504,152 +467,37 @@ function App() {
   function cancelClientForm() {
     setShowClientForm(false)
     setEditingClientId(null)
-    setClientForm(emptyClientForm)
-    setInitialContact(emptyContactForm)
   }
 
-  async function handleSaveClient(
-    event: React.FormEvent<HTMLFormElement>,
-  ) {
-    event.preventDefault()
-
+  // Open the client's signed agreement: PDFs in a new tab, Word files download (browsers cannot show them).
+  async function openClientAgreement(client: Client) {
     if (!token) return
-
-    const companyName = clientForm.company_name.trim()
-
-    if (!companyName) {
-      setError('Company name is required.')
-      return
-    }
-
-    const hasInitialContact = initialContact.name.trim().length > 0
-
-    if (!editingClientId && hasInitialContact && !initialContact.contact_type) {
-      setError('Select a contact type.')
-      return
-    }
-
-    if (
-      !editingClientId &&
-      !hasInitialContact &&
-      (initialContact.email.trim() || initialContact.phone.trim())
-    ) {
-      setError('Enter a contact name or clear the optional contact details.')
-      return
-    }
-
-    setSaving(true)
-    setError(null)
-    setSuccess(null)
-
+    const isPdf = (client.agreement_file_name ?? '').toLowerCase().endsWith('.pdf')
+    // the tab must be opened inside the click, or popup blockers stop it
+    const tab = isPdf ? window.open('', '_blank') : null
     try {
-      if (editingClientId !== null) {
-        await updateClient(token, editingClientId, {
-          company_name: companyName,
-          address: clientForm.address.trim() || null,
-          notes: clientForm.notes.trim() || null,
-          fee_percent: clientForm.fee_percent.trim() ? Number(clientForm.fee_percent) : null,
-          is_active: clientForm.is_active,
-        })
-
-        setSuccess('Client company updated successfully.')
+      const blob = await fetchClientAgreement(token, client.id)
+      const url = URL.createObjectURL(blob)
+      if (tab) {
+        tab.location.href = url
       } else {
-        const createdClient = await createClient(token, {
-          company_name: companyName,
-          address: clientForm.address.trim() || null,
-          notes: clientForm.notes.trim() || null,
-          fee_percent: clientForm.fee_percent.trim() ? Number(clientForm.fee_percent) : null,
-        })
-
-        if (hasInitialContact) {
-          const contactInput: CreateClientContactInput = {
-            contact_type: initialContact.contact_type,
-            name: initialContact.name.trim(),
-            email: initialContact.email.trim() || null,
-            phone: initialContact.phone.trim() || null,
-            is_primary: initialContact.is_primary,
-          }
-
-          try {
-            await createClientContact(
-              token,
-              createdClient.id,
-              contactInput,
-            )
-            setSuccess('Client company and contact created successfully.')
-          } catch {
-            await loadDashboard(token)
-            setShowClientForm(false)
-            setError(
-              'The client company was created, but its contact could not be saved. Please open the client and try adding the contact again.',
-            )
-            return
-          }
-        } else {
-          setSuccess('Client company created successfully.')
-        }
+        const link = document.createElement('a')
+        link.href = url
+        link.download = client.agreement_file_name || 'agreement'
+        document.body.appendChild(link)
+        link.click()
+        link.remove()
       }
-
-      cancelClientForm()
-      await loadDashboard(token)
+      window.setTimeout(() => URL.revokeObjectURL(url), 60000)
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Unable to save the client.',
-      )
-    } finally {
-      setSaving(false)
+      tab?.close()
+      setError(err instanceof Error ? err.message : 'The agreement could not be opened.')
     }
   }
 
-
-     async function handleSaveVendor(
-    event: React.FormEvent<HTMLFormElement>,
-  ) {
-    event.preventDefault()
-
-    if (!token) return
-
-    const vendorName = vendorForm.name.trim()
-
-    if (!vendorName) {
-      setError('Vendor name is required.')
-      return
-    }
-
-    const vendorInput: CreateVendorInput = {
-      name: vendorName,
-      contact_name: vendorForm.contact_name.trim() || null,
-      contact_email: vendorForm.contact_email.trim() || null,
-      contact_phone: vendorForm.contact_phone.trim() || null,
-    }
-
-    setSaving(true)
-    setError(null)
-    setSuccess(null)
-
-    try {
-      await createVendor(token, vendorInput)
-
-      setVendorForm(emptyVendorForm)
-      setShowVendorForm(false)
-
-      const updatedVendors = await getVendors(token)
-      setVendors(updatedVendors)
-
-      setSuccess('Vendor registered successfully.')
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Unable to register the vendor.',
-      )
-    } finally {
-      setSaving(false)
-    }
-  }
-
- 
   function cancelVendorForm() {
     setShowVendorForm(false)
-    setVendorForm(emptyVendorForm)
+    setEditingVendor(null)
   }
 
   function cancelJobForm() {
@@ -851,6 +699,7 @@ async function handleSaveJob(
     setContactForm({
       contact_type: contact.contact_type,
       name: contact.name,
+      designation: contact.designation ?? '',
       email: contact.email ?? '',
       phone: contact.phone ?? '',
       is_primary: contact.is_primary,
@@ -896,6 +745,7 @@ async function handleSaveJob(
         {
           contact_type: contactForm.contact_type,
           name: contactForm.name.trim(),
+          designation: contactForm.designation.trim() || null,
           email: contactForm.email.trim() || null,
           phone: contactForm.phone.trim() || null,
           is_primary: contactForm.is_primary,
@@ -932,6 +782,7 @@ async function handleSaveJob(
     await createClientContact(token, addingContactForClient, {
       contact_type: contactForm.contact_type,
       name: contactForm.name.trim(),
+      designation: contactForm.designation.trim() || null,
       email: contactForm.email.trim() || null,
       phone: contactForm.phone.trim() || null,
       is_primary: contactForm.is_primary,
@@ -998,6 +849,12 @@ async function handleSaveJob(
 
             {authView === 'login' && (
               <p className="lp-intro">{LOGIN_TABS.find((tab) => tab.role === loginRole)?.intro}</p>
+            )}
+            {authView === 'login' && loginRole === 'partner' && (
+              <p className="lp-apply">
+                Not a DM&amp;I partner yet?{' '}
+                <a href={VENDOR_EMPANELMENT_FORM} target="_blank" rel="noopener noreferrer">Apply for vendor empanelment</a>
+              </p>
             )}
             {authView === 'login' && loginNotice && (
               <p className="login-notice" role="status">{loginNotice}</p>
@@ -1363,6 +1220,19 @@ async function handleSaveJob(
               Reports
             </a>
           )}
+
+          {me?.user_type === 'super_admin' && (
+            <a
+              href="#billing"
+              className={page === 'billing' ? 'active' : ''}
+              onClick={(event) => {
+                event.preventDefault()
+                setPage('billing')
+              }}
+            >
+              Billing
+            </a>
+          )}
         </nav>
 
         {me && (
@@ -1397,7 +1267,7 @@ async function handleSaveJob(
         {page === 'profile' && me ? (
           <ProfilePage key={me.id} token={token} me={me} onUpdated={setMe} />
         ) : isClient && me && page === 'dashboard' ? (
-          <ClientOverview me={me} jobs={visibleJobs} submissions={submissions} loading={loading} onOpenCandidates={(tab) => openClientCandidates(tab)} />
+          <ClientOverview token={token} me={me} jobs={visibleJobs} submissions={submissions} loading={loading} onOpenCandidates={(tab) => openClientCandidates(tab)} />
         ) : isClient && page === 'jobs' ? (
           <ClientJobsPage
             jobs={visibleJobs}
@@ -1425,6 +1295,14 @@ async function handleSaveJob(
           <FeedbackPage token={token} onCountChange={setFeedbackNew} />
         ) : page === 'talent' && !partnerView && !isClient && token ? (
           <TalentVaultPage token={token} canAdd={candidatePermissions.can_submit} />
+        ) : page === 'billing' && me?.user_type === 'super_admin' && token ? (
+          <>
+            <header className="page-header" id="billing">
+              <h1>Billing</h1>
+              <p>Invoice joined candidates and keep track of payments, with the client’s finance, SPOC and manager contacts at hand.</p>
+            </header>
+            <BillingPage token={token} />
+          </>
         ) : page === 'reports' && !partnerView && !isClient ? (
           <ReportsPage token={token} clients={clients} />
         ) : page === 'users' && canManageUsers && me ? (
@@ -1859,12 +1737,16 @@ async function handleSaveJob(
                 </div>
 
                 <div className="vendor-heading-actions">
+                  <a className="vd-empanel" href={VENDOR_EMPANELMENT_FORM} target="_blank" rel="noopener noreferrer"
+                    title="Share this link with partners who want to work with DM&I">
+                    Empanelment form ↗
+                  </a>
                   {canManageVendors && (
                   <button data-tour="add-vendor"
                     type="button"
                     onClick={() => {
                       setShowVendorForm(true)
-                      setVendorForm(emptyVendorForm)
+                      setEditingVendor(null)
                       setError(null)
                       setSuccess(null)
                     }}
@@ -1913,82 +1795,23 @@ async function handleSaveJob(
                 </button>
               </div>
 
-                      {showVendorForm && (
-                                            
-                      <form className="client-form" onSubmit={handleSaveVendor}>
-                        <h3>Register Vendor</h3>
-
-                        <label htmlFor="vendor-name">Vendor / Organization name *</label>
-                        <input
-                          id="vendor-name"
-                          type="text"
-                          maxLength={200}
-                          required
-                          value={vendorForm.name}
-                          onChange={(event) =>
-                            setVendorForm((current) => ({
-                              ...current,
-                              name: event.target.value,
-                            }))
-                          }
+                      {showVendorForm && token && (
+                        <VendorFormPanel
+                          key={editingVendor?.id ?? 'new'}
+                          token={token}
+                          vendor={editingVendor}
+                          onCancel={cancelVendorForm}
+                          onSaved={(saved, message) => {
+                            setVendors((current) =>
+                              current.some((item) => item.id === saved.id)
+                                ? current.map((item) => (item.id === saved.id ? saved : item))
+                                : [...current, saved],
+                            )
+                            cancelVendorForm()
+                            setSuccess(message)
+                          }}
                         />
-
-                        <label htmlFor="vendor-contact-name">Contact name</label>
-                        <input
-                          id="vendor-contact-name"
-                          type="text"
-                          maxLength={200}
-                          value={vendorForm.contact_name}
-                          onChange={(event) =>
-                            setVendorForm((current) => ({
-                              ...current,
-                              contact_name: event.target.value,
-                            }))
-                          }
-                        />
-
-                        <label htmlFor="vendor-contact-email">Contact email</label>
-                        <input
-                          id="vendor-contact-email"
-                          type="email"
-                          value={vendorForm.contact_email}
-                          onChange={(event) =>
-                            setVendorForm((current) => ({
-                              ...current,
-                              contact_email: event.target.value,
-                            }))
-                          }
-                        />
-
-                        <label htmlFor="vendor-contact-phone">Contact phone</label>
-                        <input
-                          id="vendor-contact-phone"
-                          type="tel"
-                          maxLength={30}
-                          value={vendorForm.contact_phone}
-                          onChange={(event) =>
-                            setVendorForm((current) => ({
-                              ...current,
-                              contact_phone: event.target.value,
-                            }))
-                          }
-                        />
-
-                        <div className="form-actions">
-                          <button type="submit" disabled={saving}>
-                            {saving ? <><Spinner />Registering…</> : 'Register Vendor'}
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={cancelVendorForm}
-                            disabled={saving}
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      </form>
-                    )}
+                      )}
                                           
 
 
@@ -2008,6 +1831,7 @@ async function handleSaveJob(
                         <th>Contact name</th>
                         <th>Email</th>
                         <th>Phone</th>
+                        <th>Contract</th>
                         <th>Status</th>
                         <th>Candidates</th>
                         <th>Requirements</th>
@@ -2025,6 +1849,7 @@ async function handleSaveJob(
                           <td>{vendor.contact_name || 'Not provided'}</td>
                           <td>{vendor.contact_email || 'Not provided'}</td>
                           <td>{vendor.contact_phone || 'Not provided'}</td>
+                          <td><ContractSummary value={vendor} /></td>
                           <td>
                             <StatusBadge status={vendor.is_active ? 'active' : 'inactive'} />
                           </td>
@@ -2056,6 +1881,21 @@ async function handleSaveJob(
                           </td>
                           {canManageVendors && (
                             <td>
+                              <div className="client-action-buttons">
+                              <button
+                                type="button"
+                                aria-label={`Edit partner ${vendor.name}`}
+                                disabled={saving}
+                                onClick={() => {
+                                  setEditingVendor(vendor)
+                                  setShowVendorForm(true)
+                                  setError(null)
+                                  setSuccess(null)
+                                  window.scrollTo({ top: 0, behavior: 'smooth' })
+                                }}
+                              >
+                                Edit
+                              </button>
                               <button
                                 type="button"
                                 className={vendor.is_active ? 'da-deactivate' : 'da-activate'}
@@ -2065,6 +1905,7 @@ async function handleSaveJob(
                               >
                                 {togglingId === `vendor-${vendor.id}` ? <><Spinner />Saving…</> : vendor.is_active ? 'Deactivate' : 'Activate'}
                               </button>
+                              </div>
                             </td>
                           )}
                         </tr>
@@ -2084,6 +1925,8 @@ async function handleSaveJob(
             clients={clients}
             loading={loading}
             permissions={candidatePermissions}
+            currentUserId={me?.id ?? null}
+            isSuperAdmin={me?.user_type === 'super_admin'}
             initialFilters={candidateFilters}
             loadError={error}
             onReload={refreshSubmissions}
@@ -2158,9 +2001,7 @@ async function handleSaveJob(
                   aria-label="Filter clients by contact type"
                 >
                   <option value="ALL">All Contact Types</option>
-                  <option value="HR">HR</option>
-                  <option value="FINANCE">Finance</option>
-                  <option value="OTHER">Other</option>
+                  {CONTACT_TYPE_OPTIONS.map((type) => <option key={type} value={type}>{CONTACT_TYPE_LABELS[type]}</option>)}
                 </select>
 
                 <button
@@ -2174,182 +2015,18 @@ async function handleSaveJob(
                   Clear Filters
                 </button>
               </div>
-              {showClientForm && (
-                <form className="client-form" onSubmit={handleSaveClient}>
-  <h3>
-    {editingClientId === null ? 'Add Client' : 'Edit Client'}
-  </h3>
-
-  <label htmlFor="company-name">Company name *</label>
-  <input
-    id="company-name"
-    type="text"
-    maxLength={200}
-    required
-    value={clientForm.company_name}
-    onChange={(event) =>
-      setClientForm((current) => ({
-        ...current,
-        company_name: event.target.value,
-      }))
-    }
-  />
-
-  <label htmlFor="client-address">Address</label>
-  <textarea
-    id="client-address"
-    rows={2}
-    value={clientForm.address}
-    onChange={(event) =>
-      setClientForm((current) => ({
-        ...current,
-        address: event.target.value,
-      }))
-    }
-  />
-
-  <label htmlFor="client-notes">Notes</label>
-  <textarea
-    id="client-notes"
-    rows={3}
-    value={clientForm.notes}
-    onChange={(event) =>
-      setClientForm((current) => ({
-        ...current,
-        notes: event.target.value,
-      }))
-    }
-  />
-
-  <label htmlFor="client-fee">Fee % of annual CTC</label>
-  <input
-    id="client-fee"
-    type="number"
-    min="0.01"
-    max="100"
-    step="0.01"
-    placeholder="8.33"
-    value={clientForm.fee_percent}
-    onChange={(event) =>
-      setClientForm((current) => ({
-        ...current,
-        fee_percent: event.target.value,
-      }))
-    }
-  />
-  <small className="vf-hint">What DM&amp;I charges this client per hire. Leave empty for the default 8.33% (one month’s salary).</small>
-
-  {editingClientId !== null && (
-    <label className="checkbox-label">
-      <input
-        type="checkbox"
-        checked={clientForm.is_active}
-        onChange={(event) =>
-          setClientForm((current) => ({
-            ...current,
-            is_active: event.target.checked,
-          }))
-        }
-      />
-      Active client
-    </label>
-  )}
-
-  {editingClientId === null && (
-    <fieldset className="contact-fieldset">
-      <legend>Initial Contact (optional)</legend>
-
-      <label htmlFor="initial-contact-type">Contact type</label>
-      <select
-        id="initial-contact-type"
-        value={initialContact.contact_type}
-        onChange={(event) =>
-          setInitialContact((current) => ({
-            ...current,
-            contact_type: event.target.value as ContactForm['contact_type'],
-          }))
-        }
-      >
-        <option value="HR">HR</option>
-        <option value="FINANCE">Finance</option>
-        <option value="OTHER">Other</option>
-      </select>
-
-      <label htmlFor="initial-contact-name">Contact name</label>
-      <input
-        id="initial-contact-name"
-        type="text"
-        maxLength={200}
-        value={initialContact.name}
-        onChange={(event) =>
-          setInitialContact((current) => ({
-            ...current,
-            name: event.target.value,
-          }))
-        }
-      />
-
-      <label htmlFor="initial-contact-email">Email address</label>
-      <input
-        id="initial-contact-email"
-        type="email"
-        value={initialContact.email}
-        onChange={(event) =>
-          setInitialContact((current) => ({
-            ...current,
-            email: event.target.value,
-          }))
-        }
-      />
-
-      <label htmlFor="initial-contact-phone">Phone number</label>
-      <input
-        id="initial-contact-phone"
-        type="tel"
-        maxLength={30}
-        value={initialContact.phone}
-        onChange={(event) =>
-          setInitialContact((current) => ({
-            ...current,
-            phone: event.target.value,
-          }))
-        }
-      />
-
-      <label className="checkbox-label">
-        <input
-          type="checkbox"
-          checked={initialContact.is_primary}
-          onChange={(event) =>
-            setInitialContact((current) => ({
-              ...current,
-              is_primary: event.target.checked,
-            }))
-          }
-        />
-        Primary contact
-      </label>
-    </fieldset>
-  )}
-
-  <div className="form-actions">
-    <button type="submit" disabled={saving}>
-      {saving
-        ? 'Saving...'
-        : editingClientId === null
-          ? 'Create Client'
-          : 'Save Changes'}
-    </button>
-
-    <button
-      type="button"
-      onClick={cancelClientForm}
-      disabled={saving}
-    >
-      Cancel
-    </button>
-  </div>
-</form>
+              {showClientForm && token && (
+                <ClientFormPanel
+                  key={editingClientId ?? 'new'}
+                  token={token}
+                  client={clients.find((item) => item.id === editingClientId) ?? null}
+                  onCancel={cancelClientForm}
+                  onSaved={async (message) => {
+                    cancelClientForm()
+                    await loadDashboard(token)
+                    setSuccess(message)
+                  }}
+                />
               )}
 
               {editingContact && (
@@ -2368,9 +2045,7 @@ async function handleSaveJob(
                       }))
                     }
                   >
-                    <option value="HR">HR</option>
-                    <option value="FINANCE">Finance</option>
-                    <option value="OTHER">Other</option>
+                    {CONTACT_TYPE_OPTIONS.map((type) => <option key={type} value={type}>{CONTACT_TYPE_LABELS[type]}</option>)}
                   </select>
 
                   <label htmlFor="edit-contact-name">Name *</label>
@@ -2386,6 +2061,14 @@ async function handleSaveJob(
                         name: event.target.value,
                       }))
                     }
+                  />
+
+                  <label htmlFor="edit-contact-designation">Designation</label>
+                  <input
+                    id="edit-contact-designation"
+                    maxLength={200}
+                    value={contactForm.designation}
+                    onChange={(event) => setContactForm((current) => ({ ...current, designation: event.target.value }))}
                   />
 
                   <label htmlFor="edit-contact-email">Email address</label>
@@ -2461,9 +2144,7 @@ async function handleSaveJob(
         }))
       }
     >
-      <option value="HR">HR</option>
-      <option value="FINANCE">Finance</option>
-      <option value="OTHER">Other</option>
+      {CONTACT_TYPE_OPTIONS.map((type) => <option key={type} value={type}>{CONTACT_TYPE_LABELS[type]}</option>)}
     </select>
 
     <label htmlFor="new-contact-name">Contact name *</label>
@@ -2477,6 +2158,14 @@ async function handleSaveJob(
           name: event.target.value,
         }))
       }
+    />
+
+    <label htmlFor="new-contact-designation">Designation</label>
+    <input
+      id="new-contact-designation"
+      maxLength={200}
+      value={contactForm.designation}
+      onChange={(event) => setContactForm((current) => ({ ...current, designation: event.target.value }))}
     />
 
     <label htmlFor="new-contact-email">Email</label>
@@ -2550,8 +2239,9 @@ async function handleSaveJob(
                         <th className="sno-col">S.No</th>
                         <th>Company</th>
                         <th>Status</th>
+                        <th>Contract</th>
                         <th>Address</th>
-                        <th>SPOC</th>
+                        <th>Contacts</th>
                         <th>JD</th>
                         <th>Candidates</th>
                         <th>Actions</th>
@@ -2578,6 +2268,22 @@ async function handleSaveJob(
                             <StatusBadge status={client.is_active ? 'active' : 'inactive'} />
                           </td>
 
+                          <td>
+                            <div className="ct-cell">
+                              <ContractSummary value={client} />
+                              {client.agreement_file_name ? (
+                                canManageClients ? (
+                                  <button type="button" className="ct-agreement" onClick={() => void openClientAgreement(client)}
+                                    aria-label={`Open the agreement with ${client.company_name}`}>
+                                    Agreement
+                                  </button>
+                                ) : <span className="ct-has">Agreement on file</span>
+                              ) : (
+                                <span className="ct-badge ct-missing">No agreement</span>
+                              )}
+                            </div>
+                          </td>
+
                           <td>{client.address || 'Not provided'}</td>
 
                                                     <td>
@@ -2592,7 +2298,7 @@ async function handleSaveJob(
                                     : [...current, client.id],
                                 )}
                               >
-                                SPOC ({client.contacts.length})
+                                Contacts ({client.contacts.length})
                               </button>
                               {expandedClientContacts.includes(client.id) && (
                                 <div className="assigned-contact-panel">
@@ -2610,7 +2316,8 @@ async function handleSaveJob(
                                         <li className="client-contact-item" key={contact.id}>
                                           <div className="client-contact-details">
                                             <strong>{contact.name}{contact.is_primary && ' (Primary)'}</strong>
-                                            <span>Type: {contact.contact_type}</span>
+                                            <span>Type: {CONTACT_TYPE_LABELS[contact.contact_type] ?? contact.contact_type}</span>
+                                            {contact.designation && <span>Designation: {contact.designation}</span>}
                                             <span>Email: {contact.email || 'Not provided'}</span>
                                             <span>Phone: {contact.phone || 'Not provided'}</span>
                                           </div>

@@ -67,6 +67,8 @@ export type Job = {
 // One candidate submitted to one job (GET /candidates/submissions).
 export type CandidateSubmission = {
   id: number
+  // the TAS who owns the job: only they (or the Super Admin) may change the status
+  job_recruiter_id?: number | null
   candidate_id: number
   candidate_name: string
   // null for client logins when candidate contact details are hidden from clients
@@ -172,6 +174,9 @@ export type ParsedJobDescription = Partial<Omit<CreateJobInput, 'client_id' | 's
   notice?: string | null
 }
 
+// FULL_TIME = ongoing contract (no end date); FIXED_TERM = has an end date
+export type ContractType = 'FULL_TIME' | 'FIXED_TERM'
+
 export type Vendor = {
   id: number
   organization_id: number
@@ -179,14 +184,21 @@ export type Vendor = {
   contact_name: string | null
   contact_email: string | null
   contact_phone: string | null
+  contract_type?: ContractType | null
+  contract_start?: string | null
+  contract_end?: string | null
   is_active: boolean
 }
+
+// SPOC = day-to-day contact, FINANCE = billing / accounts, MANAGER = hiring or company manager
+export type ContactType = 'SPOC' | 'HR' | 'FINANCE' | 'MANAGER' | 'OTHER'
 
 
 export type ClientContact = {
   id: number
-  contact_type: 'HR' | 'FINANCE' | 'OTHER'
+  contact_type: ContactType
   name: string
+  designation?: string | null
   email: string | null
   phone: string | null
   is_primary: boolean
@@ -201,6 +213,15 @@ export type Client = {
   notes: string | null
   // fee DM&I charges, % of the hire's annual CTC (null = default 8.33%)
   fee_percent?: number | null
+  contract_type?: ContractType | null
+  contract_start?: string | null
+  contract_end?: string | null
+  gstin?: string | null
+  pan_number?: string | null
+  payment_terms?: string | null
+  replacement_period?: string | null
+  agreement_file_name?: string | null
+  agreement_uploaded_at?: string | null
   is_active: boolean
   created_at: string
   contacts: ClientContact[]
@@ -324,7 +345,7 @@ export function getSubmissionHistory(token: string, submissionId: number): Promi
 
 // Like request(), but keeps the server's own message (e.g. "already submitted for this
 // job") so the form can show exactly what went wrong.
-async function sendCandidateRequest<T>(path: string, token: string, method: 'POST' | 'PATCH' | 'DELETE', body?: unknown): Promise<T> {
+async function sendCandidateRequest<T>(path: string, token: string, method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', body?: unknown): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method,
     headers: {
@@ -417,7 +438,7 @@ export function createVendor(
   token: string,
   input: CreateVendorInput,
 ) {
-  return sendRequest<Vendor>('/vendors', token, 'POST', input)
+  return sendCandidateRequest<Vendor>('/vendors', token, 'POST', input)
 }
 
 export type CreateVendorInput = {
@@ -425,6 +446,13 @@ export type CreateVendorInput = {
   contact_name?: string | null
   contact_email?: string | null
   contact_phone?: string | null
+  contract_type?: ContractType | null
+  contract_start?: string | null
+  contract_end?: string | null
+}
+
+export function updateVendor(token: string, vendorId: number, input: Partial<CreateVendorInput>): Promise<Vendor> {
+  return sendCandidateRequest<Vendor>(`/vendors/${vendorId}`, token, 'PATCH', input)
 }
 
 export type CreateClientInput = {
@@ -432,14 +460,23 @@ export type CreateClientInput = {
   address?: string | null
   notes?: string | null
   fee_percent?: number | null
+  contract_type?: ContractType | null
+  contract_start?: string | null
+  contract_end?: string | null
+  gstin?: string | null
+  pan_number?: string | null
+  payment_terms?: string | null
+  replacement_period?: string | null
+  contacts?: CreateClientContactInput[]
   is_active?: boolean
 }
 
 export type UpdateClientInput = Partial<CreateClientInput>
 
 export type CreateClientContactInput = {
-  contact_type: 'HR' | 'FINANCE' | 'OTHER'
+  contact_type: ContactType
   name: string
+  designation?: string | null
   email?: string | null
   phone?: string | null
   is_primary?: boolean
@@ -487,7 +524,7 @@ export function createClient(
   token: string,
   input: CreateClientInput,
 ) {
-  return sendRequest<Client>('/clients', token, 'POST', input)
+  return sendCandidateRequest<Client>('/clients', token, 'POST', input)
 }
 
 export function updateClient(
@@ -495,12 +532,7 @@ export function updateClient(
   clientId: number,
   input: UpdateClientInput,
 ) {
-  return sendRequest<Client>(
-    `/clients/${clientId}`,
-    token,
-    'PATCH',
-    input,
-  )
+  return sendCandidateRequest<Client>(`/clients/${clientId}`, token, 'PATCH', input)
 }
 
 export function createClientContact(
@@ -1022,4 +1054,137 @@ export async function fetchTalentResume(token: string, card: Pick<TalentCard, 'c
     throw new Error(typeof data.detail === 'string' ? data.detail : `Unable to open the resume (${response.status}).`)
   }
   return response.blob()
+}
+
+// ---------------------------------------------------------------------------
+// Client agreements
+// ---------------------------------------------------------------------------
+
+// Details suggested from a signed agreement (all optional: whatever could be found)
+export type AgreementDetails = {
+  readable: boolean
+  company_name?: string | null
+  address?: string | null
+  contract_type?: ContractType | null
+  contract_start?: string | null
+  contract_end?: string | null
+  fee_percent?: number | null
+  payment_terms?: string | null
+  replacement_period?: string | null
+  gstin?: string | null
+  pan_number?: string | null
+  contacts?: Array<{ contact_type: ContactType; name: string; designation?: string | null; email: string | null; phone: string | null }>
+}
+
+export function readClientAgreement(token: string, file: File): Promise<AgreementDetails> {
+  return sendFile<AgreementDetails>('/clients/agreement/read', token, file)
+}
+
+export function uploadClientAgreement(token: string, clientId: number, file: File): Promise<Client> {
+  return sendFile<Client>(`/clients/${clientId}/agreement`, token, file)
+}
+
+export async function fetchClientAgreement(token: string, clientId: number): Promise<Blob> {
+  const response = await fetch(`${API_BASE_URL}/clients/${clientId}/agreement`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}))
+    throw new Error(data.detail || `Unable to open the agreement (${response.status}).`)
+  }
+  return response.blob()
+}
+
+// ---------------------------------------------------------------------------
+// Billing (Super Admin)
+// ---------------------------------------------------------------------------
+
+export type InvoiceStatus = 'TO_BILL' | 'INVOICED' | 'PAID'
+
+export type BillingContact = {
+  contact_type: ContactType
+  name: string
+  designation: string | null
+  email: string | null
+  phone: string | null
+  is_primary: boolean
+}
+
+export type BillingItem = {
+  submission_id: number
+  candidate_name: string
+  candidate_email: string | null
+  job_id: number
+  job_title: string
+  client_id: number | null
+  client_name: string
+  payment_terms: string | null
+  gstin: string | null
+  tas_name: string | null
+  partner_name: string | null
+  joined_at: string
+  ctc: number
+  ctc_source: 'candidate' | 'job' | 'missing'
+  fee_percent: number
+  amount: number
+  invoice_status: InvoiceStatus
+  invoice_number: string | null
+  invoice_date: string | null
+  payment_date: string | null
+  billing_note: string | null
+  contacts: BillingContact[]
+}
+
+export type BillingSummary = {
+  default_fee_percent: number
+  totals: Record<InvoiceStatus, { count: number; amount: number }>
+  items: BillingItem[]
+}
+
+export function getBilling(token: string): Promise<BillingSummary> {
+  return request<BillingSummary>('/billing', token)
+}
+
+export type BillingUpdate = {
+  invoice_status?: InvoiceStatus
+  invoice_number?: string | null
+  invoice_date?: string | null
+  payment_date?: string | null
+  billing_note?: string | null
+}
+
+export function updateBilling(token: string, submissionId: number, input: BillingUpdate): Promise<BillingItem> {
+  return sendCandidateRequest<BillingItem>(`/billing/${submissionId}`, token, 'PATCH', input)
+}
+
+// ---------------------------------------------------------------------------
+// DM&I's own LinkedIn page and website (dashboard card)
+// ---------------------------------------------------------------------------
+
+export type CompanyLinks = {
+  linkedin_url: string
+  website_url: string
+  followers: number | null
+  followers_updated_at: string | null
+  previous_followers: number | null
+  previous_updated_at: string | null
+  source: 'linkedin' | 'manual' | null
+  read_from_linkedin_at: string | null
+  checked_at: string | null
+  refreshed?: boolean | null
+  can_update: boolean
+}
+
+export function getCompanyLinks(token: string): Promise<CompanyLinks> {
+  return request<CompanyLinks>('/company/linkedin', token)
+}
+
+// Read the count from LinkedIn now
+export function refreshLinkedInFollowers(token: string): Promise<CompanyLinks> {
+  return sendCandidateRequest<CompanyLinks>('/company/linkedin/refresh', token, 'POST')
+}
+
+// Type the count in by hand (when LinkedIn will not share it)
+export function updateLinkedInFollowers(token: string, followers: number): Promise<CompanyLinks> {
+  return sendCandidateRequest<CompanyLinks>('/company/linkedin', token, 'PUT', { followers })
 }

@@ -25,7 +25,7 @@ from app.partner_access import is_client_user, is_partner_user
 
 router = APIRouter(prefix="/recruiters", tags=["Recruiters"])
 
-IN_PROCESS_STATUSES = ("Submitted", "Screening", "Shortlisted", "Sent to Client", "Interview Scheduled")
+IN_PROCESS_STATUSES = ("Submitted", "Screening", "Shortlisted", "Sent to Client", "On Hold", "Interview Scheduled")
 
 
 def _display_name(user: User) -> str:
@@ -170,7 +170,7 @@ def recruiter_performance(
                 # selected or offer accepted, not joined yet
                 "yet_to_join": sum(1 for item in closed if item.status in ("Selected", "Offer Accepted")),
                 # were selected / accepted an offer, then declined, withdrew or were rejected
-                "dropped_out": sum(1 for item in own_subs if item.id in first_closed and item.status in ("Offer Declined", "Withdrawn", "Rejected")),
+                "dropped_out": sum(1 for item in own_subs if item.id in first_closed and item.status in ("Offer Declined", "Withdrawn", "Rejected", "Duplicate")),
             },
             "positions": positions,
             "clients": sorted(clients.values(), key=lambda entry: (-entry["closures"], entry["id"] == 0, entry["name"].lower())),

@@ -3409,3 +3409,158 @@ button:not(:disabled):not(.vx-job-row):not(.rb-recruiter):not(.cd-tile):not(.cp-
 /* sign-in page: interactive dot grid behind the card (see LoginBackdrop.tsx) */
 .lp-backdrop { position: absolute; inset: 0; z-index: 0; width: 100%; height: 100%; pointer-events: none; }
 .lp-side > .lp-card { position: relative; z-index: 1; }
+
+/* =====================  Contracts, client agreement (ct- / cf-)  ===================== */
+.ct-summary { display: inline-flex; flex-direction: column; gap: 4px; font-size: 12.5px; color: #405570; }
+.ct-badge { display: inline-block; width: fit-content; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 700; white-space: nowrap; }
+.ct-ok { background: var(--ok-bg); color: var(--ok-text); }
+.ct-ending { background: #fff4dc; color: #8a5a00; }
+.ct-expired, .ct-missing { background: var(--brand-red-tint); color: var(--brand-red-dark); }
+.ct-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.welcome-card button.ct-agreement { padding: 4px 10px; border: 1px solid #a3b4cb; border-radius: 8px; background: var(--glass-fill); color: var(--brand-navy); font-size: 12px; font-weight: 650; }
+.ct-has { color: #536783; font-size: 12px; }
+.ct-fieldset { margin-top: 14px; }
+.ct-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 16px; }
+.ct-grid > label, .cf-grid > label { display: flex; flex-direction: column; gap: 6px; min-width: 0; color: var(--vf-label); font-size: 13px; font-weight: 650; }
+
+.client-form.cf-form { max-width: 1000px; }
+.cf-agreement { margin-top: 14px; }
+.cf-file { display: flex; flex-direction: column; gap: 6px; color: var(--vf-label); font-size: 13px; font-weight: 650; }
+.cf-current { margin: 0 0 8px; color: #405570; font-size: 13px; }
+.cf-note { margin: 8px 0 0; padding: 9px 12px; border-radius: 10px; background: var(--brand-navy-tint); color: var(--brand-navy); font-size: 13px; }
+.cf-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 18px; margin-top: 14px; }
+.cf-wide { grid-column: 1 / -1; }
+.client-form input.cf-upper { text-transform: uppercase; }
+.client-form input.cf-upper::placeholder { text-transform: none; }
+/* details filled in from the agreement: blue until someone edits them */
+.client-form .from-agreement { border-color: #6f9be0 !important; background-color: #eef5ff !important; box-shadow: 0 0 0 3px rgba(33, 99, 200, .12); }
+.cf-contacts { margin-top: 16px; }
+.cf-contact { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px 10px; align-items: center; margin-top: 12px; padding-top: 12px; border-top: 1px dashed #c2cfe0; }
+.cf-contact:first-of-type { border-top: 0; padding-top: 0; }
+.cf-contact > :nth-child(1) { grid-column: 1 / 3; }
+.cf-contact > :nth-child(2) { grid-column: 3 / 5; }
+.cf-contact > :nth-child(3) { grid-column: 5 / 7; }
+.cf-contact > :nth-child(4) { grid-column: 1 / 3; }
+.cf-contact > :nth-child(5) { grid-column: 3 / 5; }
+.cf-contact > :nth-child(6) { grid-column: 5 / 6; }
+.cf-contact > :nth-child(7) { grid-column: 6 / 7; justify-self: end; }
+.cf-contact.from-agreement-row input, .cf-contact.from-agreement-row select { border-color: #6f9be0; background-color: #eef5ff; }
+.client-form .cf-contact input:not([type="checkbox"]), .client-form .cf-contact select { min-width: 0; min-height: 38px; padding: 8px 10px; font-size: 13px; }
+.client-form .checkbox-label.cf-primary { margin: 0; font-size: 12.5px; }
+.client-form button.cf-remove { width: 34px; height: 34px; padding: 0; border: 1px solid #a3b4cb; border-radius: 9px; background: var(--glass-fill); color: #536783; }
+.client-form button.cf-add { align-self: flex-start; margin-top: 12px; padding: 7px 14px; border: 1px dashed #6f8fbd; border-radius: 10px; background: transparent; color: var(--brand-navy); font-weight: 650; }
+@media (max-width: 900px) {
+  .ct-grid, .cf-grid { grid-template-columns: minmax(0, 1fr); }
+  .cf-contact { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .cf-contact > :nth-child(n) { grid-column: auto; }
+}
+
+/* vendor empanelment link (Vendors page) and on the Partner sign-in tab */
+.vd-empanel { display: inline-flex; align-items: center; padding: 8px 14px; border: 1px solid #a3b4cb; border-radius: 12px; background: var(--glass-fill); color: var(--brand-navy); font-size: 14px; font-weight: 650; text-decoration: none; white-space: nowrap; }
+.vd-empanel:hover { border-color: var(--brand-navy); }
+.lp-apply { margin: 8px 0 0; color: #3a4a5c; font-size: 13.5px; text-align: center; }
+.lp-apply a { color: #1556c0; font-weight: 700; }
+
+/* =====================  Billing (bl-)  ===================== */
+.bl-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.bl-tiles .cd-tile small { color: #405570; font-size: 13px; font-weight: 650; }
+.bl-tile-to_bill { --edge: var(--brand-red); }
+.bl-tile-invoiced { --edge: var(--brand-navy-mid); }
+.bl-tile-paid { --edge: var(--ok-text); }
+.bl-filters { display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 12px; margin: 16px 0; }
+.bl-filters input, .bl-filters select { min-height: 40px; padding: 8px 12px; border: 1px solid #a3b4cb; border-radius: 12px; font: inherit; font-size: 14px; }
+.bl-list { display: flex; flex-direction: column; gap: 14px; margin: 0; padding: 0; list-style: none; }
+.bl-item { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 18px; padding: 18px 20px; border: 1px solid rgba(11, 42, 91, .18); border-left: 5px solid var(--brand-red); border-radius: 18px; background: rgba(255, 255, 255, .55); }
+.bl-item.bl-invoiced { border-left-color: var(--brand-navy-mid); }
+.bl-item.bl-paid { border-left-color: var(--ok-text); opacity: .92; }
+.bl-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.bl-name { display: block; color: var(--brand-navy); font-size: 17px; }
+.bl-sub { color: #536783; font-size: 13px; }
+.bl-status { padding: 3px 11px; border-radius: 999px; font-size: 12px; font-weight: 700; white-space: nowrap; }
+.bl-status-to_bill { background: var(--brand-red-tint); color: var(--brand-red-dark); }
+.bl-status-invoiced { background: var(--brand-navy-tint); color: var(--brand-navy); }
+.bl-status-paid { background: var(--ok-bg); color: var(--ok-text); }
+.bl-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px 16px; margin: 14px 0 0; }
+.bl-facts dt { color: #687b93; font-size: 11.5px; font-weight: 650; text-transform: uppercase; letter-spacing: .03em; }
+.bl-facts dd { margin: 2px 0 0; color: #1c2b40; font-size: 14px; font-weight: 600; }
+.bl-facts dd small { color: #687b93; font-weight: 500; }
+.bl-amount { color: var(--brand-navy) !important; font-size: 16px !important; font-weight: 800 !important; }
+.bl-warn { color: var(--brand-red-dark); font-size: 12.5px; font-weight: 650; }
+.bl-due { margin: 12px 0 0; color: var(--brand-navy); font-size: 13px; font-weight: 650; }
+.bl-due.bl-overdue { color: var(--brand-red-dark); }
+.bl-note { margin: 10px 0 0; padding: 8px 12px; border-radius: 10px; background: rgba(232, 238, 248, .7); color: #405570; font-size: 13px; }
+.bl-actions { margin-top: 14px; }
+.bl-buttons { display: inline-flex; flex-wrap: wrap; gap: 8px; }
+.welcome-card .bl-buttons button { margin: 0; padding: 7px 14px; font-size: 13px; }
+.welcome-card .bl-buttons button.bl-secondary { border: 1px solid #a3b4cb; background: var(--glass-fill); color: var(--brand-navy); }
+.bl-inline { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px; }
+.bl-inline label { display: flex; flex-direction: column; gap: 4px; color: #405570; font-size: 12.5px; font-weight: 650; }
+.bl-inline input, .bl-inline textarea { min-height: 36px; padding: 6px 10px; border: 1px solid #a3b4cb; border-radius: 10px; font: inherit; font-size: 14px; }
+.bl-note-field { flex: 1 1 320px; }
+.bl-contacts { padding: 14px 16px; border: 1px solid rgba(11, 42, 91, .14); border-radius: 14px; background: rgba(255, 255, 255, .6); }
+.bl-contacts h4 { margin: 0 0 10px; color: var(--brand-navy); font-size: 14px; }
+.bl-contacts ul { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.bl-contacts li { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.bl-contacts li strong { color: #1c2b40; }
+.bl-contacts li small { color: #687b93; }
+.bl-contacts a { color: #1556c0; overflow-wrap: anywhere; }
+.bl-role { width: fit-content; padding: 1px 8px; border-radius: 999px; background: var(--brand-navy-tint); color: var(--brand-navy); font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; }
+.bl-role-finance { background: #e6f4ea; color: var(--ok-text); }
+.bl-role-manager { background: #f1ecfb; color: #5b3b9a; }
+@media (max-width: 1000px) {
+  .bl-item { grid-template-columns: minmax(0, 1fr); }
+  .bl-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bl-filters { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* =====================  Dashboard: DM&I Family on LinkedIn (co-)  ===================== */
+.vx-top-row.vx-top-3 { grid-template-columns: minmax(0, 2.05fr) minmax(0, 1fr) minmax(0, .9fr); }
+.co-card { position: relative; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+/* heart red to integrity cyan, like the sign-in badge */
+.co-card::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 4px; background: linear-gradient(90deg, var(--brand-red), #6a4bd6 50%, #1ec8e6); }
+.co-card::after { content: ""; position: absolute; right: -28px; bottom: -34px; width: 150px; height: 150px; background: url("./assets/dmi-logo.webp") center / contain no-repeat; opacity: .07; pointer-events: none; }
+.co-head { display: flex; align-items: center; gap: 12px; }
+.co-logo { width: 44px; height: auto; filter: drop-shadow(0 3px 6px rgba(11, 42, 91, .18)); }
+.co-head h2 { margin: 0; color: var(--brand-navy); font-family: var(--font-display); font-size: 19px; font-weight: 700; line-height: 1.15; }
+.co-sub { color: #536783; font-size: 12.5px; font-weight: 600; }
+.co-followers { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 8px; width: fit-content; color: var(--brand-navy); text-decoration: none; }
+.co-followers strong { font-family: var(--font-display); font-size: 42px; font-weight: 800; line-height: 1; letter-spacing: -.02em; }
+.co-followers span { color: #536783; font-size: 14px; font-weight: 600; }
+.co-followers em { padding: 2px 8px; border-radius: 999px; font-size: 12.5px; font-style: normal; font-weight: 700; }
+.co-followers em.co-up { background: var(--ok-bg); color: var(--ok-text); }
+.co-followers em.co-down { background: var(--brand-red-tint); color: var(--brand-red-dark); }
+.co-followers:hover strong { color: var(--brand-red); }
+.co-meta { display: flex; align-items: center; margin: 0; color: #687b93; font-size: 12.5px; }
+.co-notice { margin: 0; padding: 6px 10px; border-radius: 8px; background: #fff4dc; color: #7a5200; font-size: 12px; }
+.co-admin { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.vx-dash .co-admin button { padding: 4px 10px; border: 1px solid #a3b4cb; border-radius: 9px; background: var(--glass-fill); color: var(--brand-navy); font-size: 12px; font-weight: 650; cursor: pointer; }
+.vx-dash .co-admin button.co-link { padding: 0; border: 0; background: none; color: #536783; text-decoration: underline; text-underline-offset: 2px; }
+.co-links { position: relative; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: auto; padding-top: 12px; border-top: 1px solid rgba(11, 42, 91, .1); }
+.co-links a { color: #1556c0; font-size: 13px; font-weight: 650; text-decoration: none; white-space: nowrap; }
+.co-links a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.co-links a.co-primary { padding: 6px 12px; border-radius: 10px; background: var(--btn-navy); color: #fff; box-shadow: var(--btn-glow); }
+.co-links a.co-primary:hover { text-decoration: none; filter: brightness(1.08); }
+.co-edit { display: flex; flex-direction: column; gap: 6px; }
+.co-edit label { color: #405570; font-size: 12.5px; font-weight: 650; }
+.co-edit input { min-height: 38px; padding: 6px 10px; border: 1px solid #a3b4cb; border-radius: 10px; font: inherit; font-size: 15px; }
+.co-edit-actions { display: flex; gap: 8px; }
+.co-edit-actions button { padding: 6px 14px; border: 0; border-radius: 10px; background: var(--btn-navy); color: #fff; font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; }
+.co-edit-actions button.co-secondary { border: 1px solid #a3b4cb; background: var(--glass-fill); color: var(--brand-navy); }
+@media (max-width: 1600px) {
+  .vx-top-row.vx-top-3 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .vx-top-row.vx-top-3 > .vx-kpi-card { grid-column: 1 / -1; }
+}
+/* the DM&I Family card on the client portal's welcome page */
+.co-row { display: grid; grid-template-columns: minmax(0, 420px); margin: 0 0 18px; }
+
+/* =====================  Candidate: client feedback (TAS)  ===================== */
+.cd-feedback { border: 1px solid rgba(11, 42, 91, .16); border-left: 4px solid var(--brand-navy-mid); border-radius: 14px; padding: 14px 16px; background: rgba(232, 238, 248, .45); }
+.cd-feedback-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.cd-feedback-actions button { padding: 7px 13px; border: 1px solid #a3b4cb; border-radius: 10px; background: var(--glass-fill); color: var(--brand-navy); font: inherit; font-size: 13px; font-weight: 650; cursor: pointer; }
+.cd-feedback-actions button.cd-fb-closure,
+.cd-feedback-actions button.cd-fb-primary { border-color: transparent; background: var(--btn-navy); color: #fff; box-shadow: var(--btn-glow); }
+.cd-feedback-actions button.cd-fb-closure { background: linear-gradient(180deg, #2a9a5c, #1e7b45); }
+.cd-feedback-actions button.cd-fb-reject { border-color: #e6a3ab; color: var(--brand-red-dark); }
+.cd-feedback-actions button:disabled { opacity: .6; cursor: progress; }
+.cd-badge.cd-badge-on-hold { background: #fff4dc; color: #8a5a00; }
+.cd-badge.cd-badge-sent-to-client { background: #e7f0ff; color: #1d4fa3; }

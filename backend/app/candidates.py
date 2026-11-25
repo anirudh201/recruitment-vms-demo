@@ -66,9 +66,11 @@ class SubmissionCreate(CandidateDetails):
 
 
 class StatusUpdate(BaseModel):
+    # "On Hold": the client paused it (still in process). "Duplicate": the client already had this
+    # profile (dropped). "Selected" after Sent to Client is a closure.
     status: Literal[
-        "Submitted", "Screening", "Shortlisted", "Sent to Client", "Interview Scheduled",
-        "Selected", "Offer Accepted", "Joined", "Rejected", "Withdrawn",
+        "Submitted", "Screening", "Shortlisted", "Sent to Client", "On Hold", "Interview Scheduled",
+        "Selected", "Offer Accepted", "Joined", "Rejected", "Duplicate", "Withdrawn",
         "Offer Declined"
     ]
     note: str | None = None
@@ -132,6 +134,8 @@ class SubmissionResponse(BaseModel):
     resume_file_name: str | None = None
     # Annual CTC offered, in rupees (used for revenue)
     offered_ctc: int | None = None
+    # The TAS who owns the job: only they (or the Super Admin) may change this submission's status
+    job_recruiter_id: int | None = None
     # Who submitted it: their login, and whether they are the internal team or a partner
     submitted_by_name: str | None = None
     submitted_by_email: str | None = None
@@ -157,7 +161,7 @@ def _submission_response(
     if not for_client:
         return response
     # Client logins: never the supplying partner or internal notes; contact details only if allowed.
-    hidden = {"vendor_id": None, "vendor_name": None, "notes": None, "submitted_by_name": None,
+    hidden = {"vendor_id": None, "vendor_name": None, "notes": None, "submitted_by_name": None, "job_recruiter_id": None,
               "submitted_by_email": None, "submitted_by_type": None, "submitted_by_role": None}
     if not clients_see_candidate_contacts():
         hidden.update({"candidate_email": None, "phone": None, "resume_filename": None, "resume_file_name": None})
@@ -192,6 +196,7 @@ def _full_submission_response(item: CandidateSubmission, hide_client: bool = Fal
         candidate_email=item.candidate.email,
         job_id=item.job_id,
         job_title=item.job.title,
+        job_recruiter_id=item.job.recruiter_id,
         vendor_id=item.vendor_id,
         status=item.status,
         notes=item.notes,
@@ -495,6 +500,11 @@ def update_submission_status(
     vendor_id = getattr(current_user, "vendor_id", None)
     if vendor_id is not None and not _is_super_admin(current_user):
         raise HTTPException(status_code=403, detail="Vendors cannot change submission status")
+    if not _is_super_admin(current_user) and item.job.recruiter_id != current_user.id:
+        raise HTTPException(
+            status_code=403,
+            detail="Only the TAS who owns this job (or the Super Admin) can update this candidate.",
+        )
 
     if payload.status == "Sent to Client" and item.job.client_id is None:
         raise HTTPException(
@@ -592,6 +602,7 @@ def get_submission_history(
 # What a client may decide, depending on where the candidate is now.
 CLIENT_DECISIONS = {
     "Sent to Client": {"Interview Scheduled", "Selected", "Rejected"},
+    "On Hold": {"Interview Scheduled", "Selected", "Rejected"},
     "Interview Scheduled": {"Selected", "Rejected"},
 }
 

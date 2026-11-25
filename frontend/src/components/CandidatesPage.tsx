@@ -22,6 +22,7 @@ import {
   IN_PROCESS_STATUSES,
   PLACED_STATUSES,
   STAGE_ORDER,
+  statusLabel,
   formatDate,
   formatDateTime,
 } from '../dashboardStats'
@@ -47,6 +48,9 @@ type Props = {
   loadError?: string | null
   onReload: () => Promise<void>
   onOpenJob: (jobId: number) => void
+  // who is signed in: a TAS may change only candidates on jobs they own; the Super Admin may change all
+  currentUserId?: number | null
+  isSuperAdmin?: boolean
 }
 
 type Banner = { kind: 'success' | 'error'; text: string } | null
@@ -68,7 +72,7 @@ function matchesStatus(status: string, filter: string): boolean {
 }
 
 function CandidateStatusBadge({ status }: { status: string }) {
-  return <span className={`cd-badge cd-badge-${groupOf(status)}`}>{status}</span>
+  return <span className={`cd-badge cd-badge-${groupOf(status)} cd-badge-${status.toLowerCase().replace(/\s+/g, '-')}`}>{statusLabel(status)}</span>
 }
 
 const isLink = (value: string) => /^https?:\/\//i.test(value)
@@ -504,6 +508,7 @@ function SubmissionDrawer({
   token,
   submission,
   permissions,
+  canUpdate,
   showClients,
   onClose,
   onOpenJob,
@@ -514,6 +519,7 @@ function SubmissionDrawer({
   token: string | null
   submission: CandidateSubmission
   permissions: CandidatePermissions
+  canUpdate: boolean
   showClients: boolean
   onClose: () => void
   onOpenJob: (jobId: number) => void
@@ -553,23 +559,32 @@ function SubmissionDrawer({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [onClose])
 
-  async function handleStatusUpdate(event: React.FormEvent) {
-    event.preventDefault()
-    if (!token || newStatus === submission.status) return
+  async function moveTo(status: string, message?: string) {
+    if (!token || status === submission.status) return
     setError(null)
     setSaving(true)
     try {
-      await updateSubmissionStatus(token, submission.id, newStatus, note.trim() || null)
+      await updateSubmissionStatus(token, submission.id, status, note.trim() || null)
+      setNewStatus(status)
       setNote('')
       setHistory(null)
       setHistoryVersion((version) => version + 1)
-      await onChanged(`${submission.candidate_name} moved to “${newStatus}”.`)
+      await onChanged(message ?? `${submission.candidate_name} moved to “${statusLabel(status)}”.`)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to update the status.')
     } finally {
       setSaving(false)
     }
   }
+
+  async function handleStatusUpdate(event: React.FormEvent) {
+    event.preventDefault()
+    await moveTo(newStatus)
+  }
+
+  // after the candidate goes to the client, the TAS waits for the client's feedback
+  const waitingForClient = ['Sent to Client', 'On Hold', 'Interview Scheduled'].includes(submission.status)
+  const beforeClient = ['Submitted', 'Screening', 'Shortlisted'].includes(submission.status)
 
   const skills = (submission.primary_skills ?? '').split(/[,;\n]/).map((skill) => skill.trim()).filter(Boolean)
   const experience = (value?: number | null) => (value == null ? 'Not provided' : `${value} yrs`)
@@ -586,6 +601,48 @@ function SubmissionDrawer({
         </div>
 
         <div className="cd-drawer-status"><CandidateStatusBadge status={submission.status} /></div>
+
+        {canUpdate && (waitingForClient || beforeClient) && (
+          <section className="cd-drawer-section cd-feedback" aria-label="Client feedback">
+            <h3>{waitingForClient ? 'Client feedback' : 'Send to the client'}</h3>
+            {waitingForClient ? (
+              <p className="cd-hint">
+                {submission.status === 'On Hold' ? 'The client has put this candidate on hold.' : submission.status === 'Interview Scheduled' ? 'The client is interviewing this candidate.' : 'Sent to the client. Waiting for their feedback.'}{' '}
+                When the client says yes, mark it as your closure.
+              </p>
+            ) : (
+              <p className="cd-hint">Once the profile is ready, send it to the client and wait for their feedback.</p>
+            )}
+            <label className="cd-field">
+              <span>Client’s feedback / note (optional)</span>
+              <input value={note} onChange={(event) => setNote(event.target.value)} placeholder="e.g. Client confirmed by e-mail on 24 Nov" />
+            </label>
+            <div className="cd-feedback-actions">
+              {beforeClient && (
+                <button type="button" className="cd-fb-primary" disabled={saving} onClick={() => void moveTo('Sent to Client', `${submission.candidate_name} sent to the client. Waiting for feedback.`)}>
+                  {saving ? <><Spinner />Saving…</> : 'Sent to client'}
+                </button>
+              )}
+              {waitingForClient && (
+                <>
+                  <button type="button" className="cd-fb-closure" disabled={saving} onClick={() => void moveTo('Selected', `Closure recorded: the client selected ${submission.candidate_name}.`)}>
+                    {saving ? <><Spinner />Saving…</> : '✓ Mark as closure'}
+                  </button>
+                  {submission.status !== 'Sent to Client' && (
+                    <button type="button" disabled={saving} onClick={() => void moveTo('Sent to Client')}>In process</button>
+                  )}
+                  {submission.status !== 'On Hold' && (
+                    <button type="button" disabled={saving} onClick={() => void moveTo('On Hold')}>On hold</button>
+                  )}
+                  <button type="button" disabled={saving} onClick={() => void moveTo('Duplicate', `${submission.candidate_name} marked as a duplicate (the client already had this profile).`)}>Duplicate</button>
+                  <button type="button" className="cd-fb-reject" disabled={saving} onClick={() => void moveTo('Rejected')}>Not selected</button>
+                </>
+              )}
+            </div>
+            {error && <p className="error-message" role="alert">{error}</p>}
+          </section>
+        )}
+
 
         <section className="cd-drawer-section">
           <h3>Submission</h3>
@@ -671,12 +728,12 @@ function SubmissionDrawer({
 
         <section className="cd-drawer-section">
           <h3>Status</h3>
-          {permissions.can_update_status ? (
+          {canUpdate ? (
             <form className="cd-status-form" onSubmit={handleStatusUpdate}>
               <label className="cd-field">
                 <span>Move to</span>
                 <select value={newStatus} onChange={(event) => setNewStatus(event.target.value)}>
-                  {STAGE_ORDER.map((status) => <option key={status} value={status}>{status}</option>)}
+                  {STAGE_ORDER.map((status) => <option key={status} value={status}>{statusLabel(status)}</option>)}
                 </select>
               </label>
               <label className="cd-field">
@@ -684,10 +741,14 @@ function SubmissionDrawer({
                 <input value={note} onChange={(event) => setNote(event.target.value)} placeholder="e.g. Client liked the profile" />
               </label>
               <button type="submit" disabled={saving || newStatus === submission.status}>{saving ? <><Spinner />Updating…</> : 'Update status'}</button>
-              {error && <p className="error-message" role="alert">{error}</p>}
+              {error && !(waitingForClient || beforeClient) && <p className="error-message" role="alert">{error}</p>}
             </form>
           ) : (
-            <p className="cd-hint">Only the recruitment team can change a submission’s status.</p>
+            <p className="cd-hint">
+              {permissions.can_update_status
+                ? 'Only the TAS who owns this job (or the Super Admin) can change this candidate’s status.'
+                : 'Only the recruitment team can change a submission’s status.'}
+            </p>
           )}
         </section>
 
@@ -702,7 +763,7 @@ function SubmissionDrawer({
               {history.map((entry) => (
                 <li key={entry.id}>
                   <div className="cd-timeline-title">
-                    {entry.old_status ? <>{entry.old_status} → <strong>{entry.new_status}</strong></> : <strong>{entry.new_status}</strong>}
+                    {entry.old_status ? <>{statusLabel(entry.old_status)} → <strong>{statusLabel(entry.new_status)}</strong></> : <strong>{statusLabel(entry.new_status)}</strong>}
                   </div>
                   <div className="cd-timeline-meta">
                     {formatDateTime(entry.changed_at)} · {entry.changed_by_email ?? `User #${entry.changed_by_user_id}`}
@@ -733,6 +794,8 @@ export default function CandidatesPage({
   loadError,
   onReload,
   onOpenJob,
+  currentUserId = null,
+  isSuperAdmin = false,
 }: Props) {
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState(initialFilters?.status ?? 'all')
@@ -903,7 +966,7 @@ export default function CandidatesPage({
             <option value="group:inprocess">In process (all)</option>
             <option value="group:placed">Placed (all)</option>
             <option value="group:dropped">Dropped (all)</option>
-            {STAGE_ORDER.map((status) => <option key={status} value={status}>{status}</option>)}
+            {STAGE_ORDER.map((status) => <option key={status} value={status}>{statusLabel(status)}</option>)}
           </select>
           {showClients && (
             <select aria-label="Filter by client" value={clientFilter} onChange={(event) => setClient(event.target.value)}>
@@ -1011,6 +1074,7 @@ export default function CandidatesPage({
           token={token}
           submission={selected}
           permissions={permissions}
+          canUpdate={permissions.can_update_status && (isSuperAdmin || (selected.job_recruiter_id != null && selected.job_recruiter_id === currentUserId))}
           showClients={showClients}
           onClose={() => setSelectedId(null)}
           onOpenJob={onOpenJob}
