@@ -531,6 +531,14 @@ def get_job_permissions(
     }
 
 
+def _org_job(db: Session, current_user: User, job_id: int) -> Job:
+    """The job with this id in the user's organization, or a 404."""
+    job = db.get(Job, job_id)
+    if job is None or job.organization_id != current_user.organization_id:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return job
+
+
 @router.get("/{job_id}", response_model=JobResponse)
 def get_job(
     job_id: int,
@@ -552,14 +560,7 @@ def update_job(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("jobs.manage")),
 ):
-    job = db.get(Job, job_id)
-
-    if job is None:
-        raise HTTPException(status_code=404, detail="Job not found")
-
-    if job.organization_id != current_user.organization_id:
-        raise HTTPException(status_code=404, detail="Job not found")
-
+    job = _org_job(db, current_user, job_id)
     changes = payload.model_dump(exclude_unset=True)
 
     if "status" in changes and not is_super_admin(current_user):
@@ -612,9 +613,7 @@ async def upload_job_jd_file(
     current_user: User = Depends(require_permission("jobs.manage")),
 ):
     """Attach (or replace) the original JD file (PDF, Word, text or image) on a job."""
-    job = db.get(Job, job_id)
-    if job is None or job.organization_id != current_user.organization_id:
-        raise HTTPException(status_code=404, detail="Job not found")
+    job = _org_job(db, current_user, job_id)
 
     original_name = Path(file.filename or "").name
     content = await file.read()
@@ -670,11 +669,8 @@ def assign_vendor(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("jobs.manage")),
 ):
-    job = db.get(Job, job_id)
+    job = _org_job(db, current_user, job_id)
     vendor = db.get(Vendor, vendor_id)
-
-    if job is None or job.organization_id != current_user.organization_id:
-        raise HTTPException(status_code=404, detail="Job not found")
     if not job.is_active:
         raise HTTPException(status_code=409, detail="This job is deactivated. Activate it before assigning partners.")
 
@@ -718,9 +714,7 @@ def unassign_vendor(
 ):
     """Stop a partner working on a job. The assignment is deactivated, not deleted,
     so earlier submissions and their history stay intact."""
-    job = db.get(Job, job_id)
-    if job is None or job.organization_id != current_user.organization_id:
-        raise HTTPException(status_code=404, detail="Job not found")
+    _org_job(db, current_user, job_id)
 
     assignment = db.scalar(
         select(JobVendorAssignment).where(

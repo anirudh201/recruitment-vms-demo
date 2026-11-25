@@ -143,6 +143,19 @@ class SubmissionResponse(BaseModel):
     submitted_by_role: str | None = None   # e.g. "Talent Acquisition Specialist (TAS)", "Super Admin", or the partner company
 
 
+def _org_submission(db: Session, current_user, submission_id: int, *filters) -> CandidateSubmission | None:
+    """The submission with this id in the user's organization (and matching `filters`), if any."""
+    return db.scalar(
+        select(CandidateSubmission)
+        .options(*_submission_options())
+        .where(
+            CandidateSubmission.id == submission_id,
+            CandidateSubmission.organization_id == current_user.organization_id,
+            *filters,
+        )
+    )
+
+
 # Load everything _submission_response reads in one go (avoids a query per row).
 def _submission_options():
     return (
@@ -486,14 +499,7 @@ def update_submission_status(
     current_user=Depends(get_current_user),
     _permission=Depends(require_permission("candidates.status.update")),
 ):
-    item = db.scalar(
-        select(CandidateSubmission)
-        .options(*_submission_options())
-        .where(
-            CandidateSubmission.id == submission_id,
-            CandidateSubmission.organization_id == current_user.organization_id,
-        )
-    )
+    item = _org_submission(db, current_user, submission_id)
     if item is None:
         raise HTTPException(status_code=404, detail="Candidate submission not found")
 
@@ -536,12 +542,7 @@ def get_submission_history(
     current_user=Depends(get_current_user),
     _permission=Depends(require_permission("candidates.view")),
 ):
-    item = db.scalar(
-        select(CandidateSubmission).where(
-            CandidateSubmission.id == submission_id,
-            CandidateSubmission.organization_id == current_user.organization_id,
-        )
-    )
+    item = _org_submission(db, current_user, submission_id)
     if item is None:
         raise HTTPException(status_code=404, detail="Candidate submission not found")
 
@@ -623,15 +624,7 @@ def record_client_decision(
     if not is_client_user(current_user) or current_user.client_id is None:
         raise HTTPException(status_code=403, detail="Only client accounts can record a client decision")
 
-    item = db.scalar(
-        select(CandidateSubmission)
-        .options(*_submission_options())
-        .where(
-            CandidateSubmission.id == submission_id,
-            CandidateSubmission.organization_id == current_user.organization_id,
-            CandidateSubmission.id.in_(_sent_to_client_ids()),
-        )
-    )
+    item = _org_submission(db, current_user, submission_id, CandidateSubmission.id.in_(_sent_to_client_ids()))
     if item is None or item.job.client_id != current_user.client_id:
         raise HTTPException(status_code=404, detail="Candidate submission not found")
 
@@ -715,14 +708,7 @@ async def parse_resume_upload(
 
 
 def _submission_for_resume(db: Session, submission_id: int, current_user) -> CandidateSubmission:
-    item = db.scalar(
-        select(CandidateSubmission)
-        .options(*_submission_options())
-        .where(
-            CandidateSubmission.id == submission_id,
-            CandidateSubmission.organization_id == current_user.organization_id,
-        )
-    )
+    item = _org_submission(db, current_user, submission_id)
     if item is None:
         raise HTTPException(status_code=404, detail="Candidate submission not found")
     vendor_id = getattr(current_user, "vendor_id", None)
@@ -776,15 +762,7 @@ def download_submission_resume(
     """Staff: any submission. Partners: their own. Clients: only candidates sent to them,
     and only when clients may see candidate contact details (a resume contains them)."""
     if is_client_user(current_user):
-        item = db.scalar(
-            select(CandidateSubmission)
-            .options(*_submission_options())
-            .where(
-                CandidateSubmission.id == submission_id,
-                CandidateSubmission.organization_id == current_user.organization_id,
-                CandidateSubmission.id.in_(_sent_to_client_ids()),
-            )
-        )
+        item = _org_submission(db, current_user, submission_id, CandidateSubmission.id.in_(_sent_to_client_ids()))
         if item is None or item.job.client_id != current_user.client_id or not item.job.is_active:
             raise HTTPException(status_code=404, detail="Candidate submission not found")
         if not clients_see_candidate_contacts():
@@ -814,11 +792,7 @@ def set_offered_ctc(
     """Record the annual CTC offered to a candidate (your team only). Used to calculate revenue."""
     if is_partner_user(current_user) or is_client_user(current_user):
         raise HTTPException(status_code=403, detail="You do not have permission to perform this action")
-    item = db.scalar(
-        select(CandidateSubmission)
-        .options(*_submission_options())
-        .where(CandidateSubmission.id == submission_id, CandidateSubmission.organization_id == current_user.organization_id)
-    )
+    item = _org_submission(db, current_user, submission_id)
     if item is None:
         raise HTTPException(status_code=404, detail="Candidate submission not found")
     item.offered_ctc = payload.offered_ctc or None
