@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { LoadingNote, SkeletonTable, Spinner } from './Loading'
+import { showBlob } from '../showBlob'
 import {
   downloadReportExcel,
   getReport,
@@ -148,15 +149,7 @@ export default function ReportsPage({ token, clients }: { token: string | null; 
     setDownloading(true)
     setDownloadError(null)
     try {
-      const blob = await downloadReportExcel(token, activeKey, filters)
-      const url = URL.createObjectURL(blob)
-      const link = document.createElement('a')
-      link.href = url
-      link.download = `${activeKey}-report-${isoDay(new Date())}.xlsx`
-      document.body.appendChild(link)
-      link.click()
-      link.remove()
-      setTimeout(() => URL.revokeObjectURL(url), 30_000)
+      showBlob(await downloadReportExcel(token, activeKey, filters), `${activeKey}-report-${isoDay(new Date())}.xlsx`)
     } catch (err) {
       setDownloadError(err instanceof Error ? err.message : 'The Excel file could not be created.')
     } finally {

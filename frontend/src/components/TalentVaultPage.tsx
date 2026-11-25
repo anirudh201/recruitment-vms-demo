@@ -17,6 +17,7 @@ import {
 } from '../api/client'
 import { initials } from '../profileUtils'
 import ResumePreview from './ResumePreview'
+import { showBlob } from '../showBlob'
 
 // TalentVault: DM&I's own resume bank (like a job portal's resume search, for our own database).
 
@@ -125,18 +126,7 @@ export default function TalentVaultPage({ token, canAdd }: { token: string; canA
     const isPdf = (card.cv_name ?? '').toLowerCase().endsWith('.pdf')
     const tab = isPdf ? window.open('', '_blank') : null
     try {
-      const blob = await fetchTalentResume(token, card)
-      const url = URL.createObjectURL(blob)
-      if (tab) tab.location.href = url
-      else {
-        const link = document.createElement('a')
-        link.href = url
-        link.download = card.cv_name ?? 'resume'
-        document.body.appendChild(link)
-        link.click()
-        link.remove()
-      }
-      setTimeout(() => URL.revokeObjectURL(url), 60_000)
+      showBlob(await fetchTalentResume(token, card), card.cv_name ?? 'resume', tab)
     } catch (err) {
       tab?.close()
       setError(err instanceof Error ? err.message : 'Unable to open the resume.')

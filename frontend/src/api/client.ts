@@ -389,44 +389,17 @@ export function updateSubmissionStatus(
 }
 
 // Attach (or replace) the original JD document on an existing job.
-export async function uploadJobJDFile(token: string, jobId: number, file: File): Promise<Job> {
-  const formData = new FormData()
-  formData.append('file', file)
-  const response = await fetch(`${API_BASE_URL}/jobs/${jobId}/jd-file`, {
-    method: 'POST',
-    // Do not set Content-Type: the browser adds the multipart boundary itself.
-    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-    body: formData,
-  })
-  const data = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(data.detail || `JD file upload failed (${response.status}).`)
-  return data as Job
+export function uploadJobJDFile(token: string, jobId: number, file: File): Promise<Job> {
+  return sendFile(`/jobs/${jobId}/jd-file`, token, file, 'JD file upload failed')
 }
 
-// Download the original JD document. The API needs the Authorization header, so a
-// plain <a href> cannot be used; the caller turns the Blob into an object URL.
-export async function fetchJobJDFile(token: string, jobId: number): Promise<Blob> {
-  const response = await fetch(`${API_BASE_URL}/jobs/${jobId}/jd-file`, {
-    headers: { Authorization: `Bearer ${token}` },
-  })
-  if (!response.ok) {
-    const data = await response.json().catch(() => ({}))
-    throw new Error(data.detail || `Unable to open the JD file (${response.status}).`)
-  }
-  return response.blob()
+// Download the original JD document.
+export function fetchJobJDFile(token: string, jobId: number): Promise<Blob> {
+  return fetchBlob(`/jobs/${jobId}/jd-file`, token, 'Unable to open the JD file')
 }
 
-export async function parseJobDescription(token: string, file: File): Promise<ParsedJobDescription> {
-  const formData = new FormData()
-  formData.append('file', file)
-  const response = await fetch(`${API_BASE_URL}/jobs/parse-jd`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-    body: formData,
-  })
-  const data = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(data.detail || `JD parsing failed (${response.status}).`)
-  return data as ParsedJobDescription
+export function parseJobDescription(token: string, file: File): Promise<ParsedJobDescription> {
+  return sendFile('/jobs/parse-jd', token, file, 'JD parsing failed')
 }
 
 
@@ -563,26 +536,24 @@ export function updateClientContact(
 }
 
 
-export async function requestPasswordReset(email: string): Promise<{ message: string }> {
-  const response = await fetch(`${API_BASE_URL}/auth/forgot-password`, {
+// Signed-out POST used by the password-reset screens.
+async function postPublic(path: string, body: object): Promise<{ message: string }> {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({ email }),
+    body: JSON.stringify(body),
   })
   const data = await response.json().catch(() => ({}))
   if (!response.ok) throw new Error(data.detail || `Request failed (${response.status}).`)
   return data as { message: string }
 }
 
-export async function resetPassword(token: string, newPassword: string): Promise<{ message: string }> {
-  const response = await fetch(`${API_BASE_URL}/auth/reset-password`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({ token, new_password: newPassword }),
-  })
-  const data = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(data.detail || `Request failed (${response.status}).`)
-  return data as { message: string }
+export function requestPasswordReset(email: string): Promise<{ message: string }> {
+  return postPublic('/auth/forgot-password', { email })
+}
+
+export function resetPassword(token: string, newPassword: string): Promise<{ message: string }> {
+  return postPublic('/auth/reset-password', { token, new_password: newPassword })
 }
 
 export function getJobAssignments(token: string): Promise<JobAssignment[]> {
@@ -728,9 +699,9 @@ export type ResumeFields = {
   primary_skills: string | null
 }
 
-async function sendFile<T>(path: string, token: string, file: File): Promise<T> {
+async function sendFile<T>(path: string, token: string, files: File | File[], failMessage = 'Upload failed', field = 'file'): Promise<T> {
   const formData = new FormData()
-  formData.append('file', file)
+  for (const file of Array.isArray(files) ? files : [files]) formData.append(field, file)
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
@@ -739,9 +710,20 @@ async function sendFile<T>(path: string, token: string, file: File): Promise<T> 
   const data = await response.json().catch(() => ({}))
   if (!response.ok) {
     if (response.status === 401) throw new Error('Your session has expired. Please sign in again.')
-    throw new Error(typeof data.detail === 'string' ? data.detail : `Upload failed (${response.status}).`)
+    throw new Error(typeof data.detail === 'string' ? data.detail : `${failMessage} (${response.status}).`)
   }
   return data as T
+}
+
+// GET a file. The API needs the Authorization header, so a plain <a href> cannot be
+// used; the caller turns the Blob into an object URL.
+async function fetchBlob(path: string, token: string, failMessage: string): Promise<Blob> {
+  const response = await fetch(`${API_BASE_URL}${path}`, { headers: { Authorization: `Bearer ${token}` } })
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}))
+    throw new Error(typeof data.detail === 'string' ? data.detail : `${failMessage} (${response.status}).`)
+  }
+  return response.blob()
 }
 
 // Suggest form values from a resume (nothing is stored).
@@ -753,15 +735,8 @@ export function uploadSubmissionResume(token: string, submissionId: number, file
   return sendFile(`/candidates/submissions/${submissionId}/resume`, token, file)
 }
 
-export async function fetchSubmissionResume(token: string, submissionId: number): Promise<Blob> {
-  const response = await fetch(`${API_BASE_URL}/candidates/submissions/${submissionId}/resume`, {
-    headers: { Authorization: `Bearer ${token}` },
-  })
-  if (!response.ok) {
-    const data = await response.json().catch(() => ({}))
-    throw new Error(typeof data.detail === 'string' ? data.detail : `Unable to open the resume (${response.status}).`)
-  }
-  return response.blob()
+export function fetchSubmissionResume(token: string, submissionId: number): Promise<Blob> {
+  return fetchBlob(`/candidates/submissions/${submissionId}/resume`, token, 'Unable to open the resume')
 }
 
 // ---------------------------------------------------------------------------
@@ -858,17 +833,10 @@ export function getReport(token: string, key: string, filters: ReportFilters, pa
   return request<ReportPage>(`/reports/${key}${reportQuery(filters, { page: String(page), page_size: '100' })}`, token)
 }
 
-export async function downloadReportExcel(token: string, key: string, filters: ReportFilters): Promise<Blob> {
+export function downloadReportExcel(token: string, key: string, filters: ReportFilters): Promise<Blob> {
   // dates in the file follow this computer's timezone
   const tzOffset = String(-new Date().getTimezoneOffset())
-  const response = await fetch(`${API_BASE_URL}/reports/${key}/export${reportQuery(filters, { tz_offset: tzOffset })}`, {
-    headers: { Authorization: `Bearer ${token}` },
-  })
-  if (!response.ok) {
-    const data = await response.json().catch(() => ({}))
-    throw new Error(typeof data.detail === 'string' ? data.detail : `The Excel file could not be created (${response.status}).`)
-  }
-  return response.blob()
+  return fetchBlob(`/reports/${key}/export${reportQuery(filters, { tz_offset: tzOffset })}`, token, 'The Excel file could not be created')
 }
 
 // ---------------------------------------------------------------------------
@@ -914,13 +882,11 @@ export function updateFeedback(token: string, id: number, changes: { status?: Fe
   return sendCandidateRequest<FeedbackItem>(`/feedback/${id}`, token, 'PATCH', changes)
 }
 
-export async function downloadFeedbackExcel(token: string, filters: { status?: string; kind?: string } = {}): Promise<Blob> {
+export function downloadFeedbackExcel(token: string, filters: { status?: string; kind?: string } = {}): Promise<Blob> {
   const params = new URLSearchParams({ tz_offset: String(-new Date().getTimezoneOffset()) })
   if (filters.status) params.set('status', filters.status)
   if (filters.kind) params.set('kind', filters.kind)
-  const response = await fetch(`${API_BASE_URL}/feedback/export?${params}`, { headers: { Authorization: `Bearer ${token}` } })
-  if (!response.ok) throw new Error(`The Excel file could not be created (${response.status}).`)
-  return response.blob()
+  return fetchBlob(`/feedback/export?${params}`, token, 'The Excel file could not be created')
 }
 
 // Edit a job's details (Super Admin). Only the fields sent are changed.
@@ -1026,34 +992,17 @@ export function uploadTalentResume(token: string, candidateId: number, file: Fil
   return sendFile(`/talent/candidates/${candidateId}/resume`, token, file)
 }
 
-export async function bulkUploadTalent(token: string, files: File[]): Promise<BulkResult> {
-  const formData = new FormData()
-  for (const file of files) formData.append('files', file)
-  const response = await fetch(`${API_BASE_URL}/talent/bulk`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-    body: formData,
-  })
-  const data = await response.json().catch(() => ({}))
-  if (!response.ok) {
-    if (response.status === 401) throw new Error('Your session has expired. Please sign in again.')
-    throw new Error(typeof data.detail === 'string' ? data.detail : `Upload failed (${response.status}).`)
-  }
-  return data as BulkResult
+export function bulkUploadTalent(token: string, files: File[]): Promise<BulkResult> {
+  return sendFile('/talent/bulk', token, files, 'Upload failed', 'files')
 }
 
 export function reindexTalent(token: string): Promise<{ indexed: number; checked: number }> {
   return request('/talent/reindex', token, { method: 'POST' })
 }
 
-export async function fetchTalentResume(token: string, card: Pick<TalentCard, 'cv_kind' | 'cv_id'>): Promise<Blob> {
+export function fetchTalentResume(token: string, card: Pick<TalentCard, 'cv_kind' | 'cv_id'>): Promise<Blob> {
   const path = card.cv_kind === 'profile' ? `/talent/candidates/${card.cv_id}/resume` : `/candidates/submissions/${card.cv_id}/resume`
-  const response = await fetch(`${API_BASE_URL}${path}`, { headers: { Authorization: `Bearer ${token}` } })
-  if (!response.ok) {
-    const data = await response.json().catch(() => ({}))
-    throw new Error(typeof data.detail === 'string' ? data.detail : `Unable to open the resume (${response.status}).`)
-  }
-  return response.blob()
+  return fetchBlob(path, token, 'Unable to open the resume')
 }
 
 // ---------------------------------------------------------------------------
@@ -1084,15 +1033,8 @@ export function uploadClientAgreement(token: string, clientId: number, file: Fil
   return sendFile<Client>(`/clients/${clientId}/agreement`, token, file)
 }
 
-export async function fetchClientAgreement(token: string, clientId: number): Promise<Blob> {
-  const response = await fetch(`${API_BASE_URL}/clients/${clientId}/agreement`, {
-    headers: { Authorization: `Bearer ${token}` },
-  })
-  if (!response.ok) {
-    const data = await response.json().catch(() => ({}))
-    throw new Error(data.detail || `Unable to open the agreement (${response.status}).`)
-  }
-  return response.blob()
+export function fetchClientAgreement(token: string, clientId: number): Promise<Blob> {
+  return fetchBlob(`/clients/${clientId}/agreement`, token, 'Unable to open the agreement')
 }
 
 // ---------------------------------------------------------------------------

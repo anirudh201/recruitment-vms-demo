@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import CompanyCard from './CompanyCard'
+import { showBlob } from '../showBlob'
 import { LoadingNote, Skeleton, SkeletonCards, Spinner } from './Loading'
 import {
   fetchSubmissionResume,
@@ -242,17 +243,7 @@ function CandidateCard({
     const isPdf = item.resume_file_name.toLowerCase().endsWith('.pdf')
     const tab = isPdf ? window.open('', '_blank') : null
     try {
-      const url = URL.createObjectURL(await fetchSubmissionResume(token, item.id))
-      if (tab) tab.location.href = url
-      else {
-        const link = document.createElement('a')
-        link.href = url
-        link.download = item.resume_file_name
-        document.body.appendChild(link)
-        link.click()
-        link.remove()
-      }
-      setTimeout(() => URL.revokeObjectURL(url), 60_000)
+      showBlob(await fetchSubmissionResume(token, item.id), item.resume_file_name, tab)
     } catch (err) {
       tab?.close()
       setError(err instanceof Error ? err.message : 'Unable to open the resume.')

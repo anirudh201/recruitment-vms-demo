@@ -1,4 +1,5 @@
 import ResumePreview from './ResumePreview'
+import { showBlob } from '../showBlob'
 import { LoadingNote, SkeletonTable, Spinner } from './Loading'
 import { useEffect, useMemo, useState } from 'react'
 import { formatCtc } from '../positionFormat'
@@ -379,19 +380,7 @@ function ResumeFact({
     const isPdf = fileName.toLowerCase().endsWith('.pdf')
     const tab = !download && isPdf ? window.open('', '_blank') : null   // open now so popup blockers allow it
     try {
-      const blob = await fetchSubmissionResume(token, submission.id)
-      const url = URL.createObjectURL(blob)
-      if (tab) {
-        tab.location.href = url
-      } else {
-        const link = document.createElement('a')
-        link.href = url
-        link.download = fileName
-        document.body.appendChild(link)
-        link.click()
-        link.remove()
-      }
-      setTimeout(() => URL.revokeObjectURL(url), 60_000)
+      showBlob(await fetchSubmissionResume(token, submission.id), fileName, tab)
     } catch (err) {
       tab?.close()
       setError(err instanceof Error ? err.message : 'Unable to open the resume.')

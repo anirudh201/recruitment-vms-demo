@@ -1,6 +1,7 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { SkeletonTable, Spinner } from './components/Loading'
+import { showBlob } from './showBlob'
 import DashboardOverview from './components/DashboardOverview'
 import CandidatesPage, { type CandidateFilters } from './components/CandidatesPage'
 import { JobPartnersModal, PartnerRequirementsModal } from './components/PartnerAssignments'
@@ -476,19 +477,7 @@ function App() {
     // the tab must be opened inside the click, or popup blockers stop it
     const tab = isPdf ? window.open('', '_blank') : null
     try {
-      const blob = await fetchClientAgreement(token, client.id)
-      const url = URL.createObjectURL(blob)
-      if (tab) {
-        tab.location.href = url
-      } else {
-        const link = document.createElement('a')
-        link.href = url
-        link.download = client.agreement_file_name || 'agreement'
-        document.body.appendChild(link)
-        link.click()
-        link.remove()
-      }
-      window.setTimeout(() => URL.revokeObjectURL(url), 60000)
+      showBlob(await fetchClientAgreement(token, client.id), client.agreement_file_name || 'agreement', tab)
     } catch (err) {
       tab?.close()
       setError(err instanceof Error ? err.message : 'The agreement could not be opened.')

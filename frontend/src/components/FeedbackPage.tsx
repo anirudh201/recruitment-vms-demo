@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { LoadingNote, Skeleton, Spinner } from './Loading'
+import { showBlob } from '../showBlob'
 import { downloadFeedbackExcel, listFeedback, updateFeedback, type FeedbackItem, type FeedbackStatus } from '../api/client'
 import { formatDateTime } from '../dashboardStats'
 import { FEEDBACK_KIND_LABEL, FEEDBACK_STATUS_LABEL } from '../feedbackLabels'
@@ -92,14 +93,8 @@ export default function FeedbackPage({ token, onCountChange }: { token: string; 
   async function download() {
     setDownloading(true)
     try {
-      const url = URL.createObjectURL(await downloadFeedbackExcel(token, { status: status || undefined, kind: kind || undefined }))
-      const link = document.createElement('a')
-      link.href = url
-      link.download = `feedback-${new Date().toISOString().slice(0, 10)}.xlsx`
-      document.body.appendChild(link)
-      link.click()
-      link.remove()
-      setTimeout(() => URL.revokeObjectURL(url), 30_000)
+      const blob = await downloadFeedbackExcel(token, { status: status || undefined, kind: kind || undefined })
+      showBlob(blob, `feedback-${new Date().toISOString().slice(0, 10)}.xlsx`)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'The Excel file could not be created.')
     } finally {

@@ -1,5 +1,6 @@
 import { JD_ACCEPT, canPreviewJd, jdKind } from '../jdFiles'
 import { LoadingNote, Spinner } from './Loading'
+import { showBlob } from '../showBlob'
 import { useEffect, useState } from 'react'
 import { fetchJobJDFile, uploadJobJDFile, type Job } from '../api/client'
 
@@ -403,17 +404,6 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   )
 }
 
-function triggerDownload(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = filename
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 30_000)
-}
-
 // ---------------------------------------------------------------------------
 // Original uploaded file: open / download / attach
 // ---------------------------------------------------------------------------
@@ -447,14 +437,8 @@ function OriginalFileBar({
     const tab = mode === 'open' && canOpenInTab ? window.open('', '_blank') : null
     try {
       const blob = await fetchJobJDFile(token, job.id)
-      if (tab) {
-        const url = URL.createObjectURL(blob)
-        tab.location.href = url
-        setTimeout(() => URL.revokeObjectURL(url), 60_000)
-      } else {
-        // Word files cannot be previewed by browsers, so they download instead.
-        triggerDownload(blob, fileName || 'job-description')
-      }
+      // Word files cannot be previewed by browsers, so they download instead.
+      showBlob(blob, fileName || 'job-description', tab)
     } catch (err) {
       tab?.close()
       setFileError(err instanceof Error ? err.message : 'Unable to open the JD file.')
