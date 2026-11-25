@@ -1,7 +1,6 @@
 
 import { useCallback, useEffect, useState } from 'react'
 import { SkeletonTable, Spinner } from './components/Loading'
-import { showBlob } from './showBlob'
 import DashboardOverview from './components/DashboardOverview'
 import CandidatesPage, { type CandidateFilters } from './components/CandidatesPage'
 import { JobPartnersModal, PartnerRequirementsModal } from './components/PartnerAssignments'
@@ -10,10 +9,10 @@ import UsersPage from './components/UsersPage'
 import ProfilePage from './components/ProfilePage'
 import ReportsPage from './components/ReportsPage'
 import BillingPage from './components/BillingPage'
-import ClientFormPanel from './components/ClientFormPanel'
+import ClientsPage from './components/ClientsPage'
+import StatusBadge from './components/StatusBadge'
 import VendorFormPanel from './components/VendorFormPanel'
 import { ContractSummary } from './components/contracts'
-import { CONTACT_TYPE_LABELS, CONTACT_TYPE_OPTIONS } from './components/contractUtils'
 import TalentVaultPage from './components/TalentVaultPage'
 import FeedbackButton from './components/FeedbackButton'
 import FeedbackPage from './components/FeedbackPage'
@@ -28,7 +27,6 @@ import { formatCtc } from './positionFormat'
 import { ClientCandidatesPage, ClientJobsPage, ClientOverview, type ClientTab } from './components/ClientPortal'
 import JobJDModal from './components/JobJDModal'
 import {
-  createClientContact,
   getClients,
   getJobs,
   getSubmissions,
@@ -49,15 +47,11 @@ import {
   updateJob,
   parseJobDescription,
   uploadJobJDFile,
-  updateClientContact,
-  fetchClientAgreement,
   type CandidatePermissions,
   type JobAssignment,
   type Me,
   type CandidateSubmission,
   type Client,
-  type ClientContact,
-  type ContactType,
   type Job,
   type Vendor,
   type CreateJobInput,
@@ -97,42 +91,6 @@ const NO_CANDIDATE_PERMISSIONS: CandidatePermissions = { can_submit: false, can_
 
 type Page = 'dashboard' | 'jobs' | 'clients' | 'vendors' | 'candidates' | 'talent' | 'users' | 'profile' | 'reports' | 'feedback' | 'billing'
  
-type ContactForm = {
-  contact_type: ContactType
-  name: string
-  designation: string
-  email: string
-  phone: string
-  is_primary: boolean
-}
-
-const emptyContactForm: ContactForm = {
-  contact_type: 'SPOC',
-  name: '',
-  designation: '',
-  email: '',
-  phone: '',
-  is_primary: true,
-}
-
-
-function StatusBadge({ status }: { status: string | null | undefined }) {
-  const normalized = (status || 'unknown').trim().toLowerCase()
-  const statusClass = ['open', 'draft', 'closed', 'active', 'inactive'].includes(normalized)
-    ? normalized
-    : 'unknown'
-  const label = normalized === 'unknown'
-    ? 'Unknown'
-    : normalized.charAt(0).toUpperCase() + normalized.slice(1)
-
-  return (
-    <span className={`job-status job-status-${statusClass}`}>
-      <span className="job-status-dot" aria-hidden="true" />
-      {label}
-    </span>
-  )
-}
-
 function App() {
   const [token, setToken] = useState<string | null>(
     () => readStoredToken(),
@@ -160,7 +118,6 @@ function App() {
   const [showJobForm, setShowJobForm] = useState(false)
   const [viewingJobJD, setViewingJobJD] = useState<Job | null>(null)
   const [viewingClientJDsId, setViewingClientJDsId] = useState<number | null>(null)
-  const [expandedClientContacts, setExpandedClientContacts] = useState<number[]>([])
 
   const [savingJob, setSavingJob] = useState(false)
   // set while the job form edits an existing job (null = adding a new one)
@@ -206,29 +163,11 @@ function App() {
   const [editingVendor, setEditingVendor] = useState<Vendor | null>(null)
   const [clients, setClients] = useState<Client[]>([])
  
-  const [clientSearch, setClientSearch] = useState('')
-  const [clientStatusFilter, setClientStatusFilter] = useState('ACTIVE')
-  const [clientContactFilter, setClientContactFilter] = useState('ALL')
 
   const [loading, setLoading] = useState(false)
-  const [saving, setSaving] = useState(false)
 
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState<string | null>(null)
-
-  const [showClientForm, setShowClientForm] = useState(false)
-  const [editingClientId, setEditingClientId] = useState<number | null>(null)
-
-  const [editingContact, setEditingContact] = useState<{
-    clientId: number
-    contact: ClientContact
-  } | null>(null)
-  
-  const [addingContactForClient, setAddingContactForClient] =
-  useState<number | null>(null)
-
-  const [contactForm, setContactForm] =
-    useState<ContactForm>(emptyContactForm)
 
   const logout = useCallback(() => {
     forgetStoredToken()
@@ -245,8 +184,6 @@ function App() {
     setPage('dashboard')
     setError(null)
     setSuccess(null)
-    setShowClientForm(false)
-    setEditingContact(null)
   }, [])
 
   const loadDashboard = useCallback(
@@ -313,41 +250,6 @@ function App() {
       void loadDashboard(token)
     }
   }, [token, loadDashboard])
-
-  function startAddClient() {
-    setEditingClientId(null)
-    setShowClientForm(true)
-    setEditingContact(null)
-    setError(null)
-    setSuccess(null)
-  }
-
-  function startEditClient(client: Client) {
-    setEditingClientId(client.id)
-    setShowClientForm(true)
-    setEditingContact(null)
-    setError(null)
-    setSuccess(null)
-  }
-
-  function cancelClientForm() {
-    setShowClientForm(false)
-    setEditingClientId(null)
-  }
-
-  // Open the client's signed agreement: PDFs in a new tab, Word files download (browsers cannot show them).
-  async function openClientAgreement(client: Client) {
-    if (!token) return
-    const isPdf = (client.agreement_file_name ?? '').toLowerCase().endsWith('.pdf')
-    // the tab must be opened inside the click, or popup blockers stop it
-    const tab = isPdf ? window.open('', '_blank') : null
-    try {
-      showBlob(await fetchClientAgreement(token, client.id), client.agreement_file_name || 'agreement', tab)
-    } catch (err) {
-      tab?.close()
-      setError(err instanceof Error ? err.message : 'The agreement could not be opened.')
-    }
-  }
 
   function cancelVendorForm() {
     setShowVendorForm(false)
@@ -548,113 +450,6 @@ async function handleSaveJob(
 }
 
 
-  function startEditContact(clientId: number, contact: ClientContact) {
-    setEditingContact({ clientId, contact })
-    setContactForm({
-      contact_type: contact.contact_type,
-      name: contact.name,
-      designation: contact.designation ?? '',
-      email: contact.email ?? '',
-      phone: contact.phone ?? '',
-      is_primary: contact.is_primary,
-    })
-    setError(null)
-    setSuccess(null)
-  }
-
-  function startAddContact(clientId: number) {
-  setAddingContactForClient(clientId)
-  setEditingContact(null)
-  setContactForm(emptyContactForm)
-  setError(null)
-  setSuccess(null)
-}
-
-  function cancelContactForm() {
-    setEditingContact(null)
-    setContactForm(emptyContactForm)
-  }
-
-  async function handleSaveContact(
-    event: React.FormEvent<HTMLFormElement>,
-  ) {
-    event.preventDefault()
-
-    if (!token || !editingContact) return
-
-    if (!contactForm.name.trim()) {
-      setError('Contact name is required.')
-      return
-    }
-
-    setSaving(true)
-    setError(null)
-    setSuccess(null)
-
-    try {
-      await updateClientContact(
-        token,
-        editingContact.clientId,
-        editingContact.contact.id,
-        {
-          contact_type: contactForm.contact_type,
-          name: contactForm.name.trim(),
-          designation: contactForm.designation.trim() || null,
-          email: contactForm.email.trim() || null,
-          phone: contactForm.phone.trim() || null,
-          is_primary: contactForm.is_primary,
-        },
-      )
-
-      cancelContactForm()
-      await loadDashboard(token)
-      setSuccess('Contact updated successfully.')
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Unable to update the contact.',
-      )
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  async function handleAddContact(event: React.FormEvent<HTMLFormElement>) {
-  event.preventDefault()
-
-  if (!token || addingContactForClient === null) return
-
-  if (!contactForm.name.trim()) {
-    setError('Contact name is required.')
-    return
-  }
-
-  setSaving(true)
-  setError(null)
-  setSuccess(null)
-
-  try {
-    await createClientContact(token, addingContactForClient, {
-      contact_type: contactForm.contact_type,
-      name: contactForm.name.trim(),
-      designation: contactForm.designation.trim() || null,
-      email: contactForm.email.trim() || null,
-      phone: contactForm.phone.trim() || null,
-      is_primary: contactForm.is_primary,
-    })
-
-    setAddingContactForClient(null)
-    setContactForm(emptyContactForm)
-    setSuccess('Contact added successfully.')
-    await loadDashboard(token)
-  } catch (err) {
-    setError(
-      err instanceof Error ? err.message : 'Unable to add contact.',
-    )
-  } finally {
-    setSaving(false)
-  }
-}
-
   if (!token) {
     return <LoginPage error={error} setError={setError} onSignedIn={(accessToken, remember) => { storeToken(accessToken, remember); setToken(accessToken) }} />
   }
@@ -759,24 +554,6 @@ async function handleSaveJob(
   const activeVendors = vendors.filter((vendor) => vendor.is_active).length
   const activeClients = clients.filter((client) => client.is_active).length
 
- const filteredClients = clients.filter((client) => {
-  const searchTerm = clientSearch.trim().toLowerCase()
-  const companyName = (client.company_name || '').trim().toLowerCase()
-  const matchesSearch = companyName.includes(searchTerm)
-
-  const matchesStatus =
-    clientStatusFilter === 'ALL' ||
-    (clientStatusFilter === 'ACTIVE' && client.is_active) ||
-    (clientStatusFilter === 'INACTIVE' && !client.is_active)
-
-  const matchesContact =
-    clientContactFilter === 'ALL' ||
-    client.contacts.some(
-      (contact) => contact.contact_type === clientContactFilter,
-    )
-
-  return matchesSearch && matchesStatus && matchesContact
-})
 
   const filteredVendors = vendors.filter((vendor) => {
     const searchTerm = vendorSearch.trim().toLowerCase()
@@ -1424,7 +1201,6 @@ async function handleSaveJob(
                       setError(null)
                       setSuccess(null)
                     }}
-                    disabled={saving}
                   >
                     + Add Vendor
                   </button>
@@ -1559,7 +1335,6 @@ async function handleSaveJob(
                               <button
                                 type="button"
                                 aria-label={`Edit partner ${vendor.name}`}
-                                disabled={saving}
                                 onClick={() => {
                                   setEditingVendor(vendor)
                                   setShowVendorForm(true)
@@ -1610,485 +1385,31 @@ async function handleSaveJob(
             }}
           />
         ) : (
-          <>
-            <header className="page-header" id="clients">
-              <h1>Clients</h1>
-              <p>Manage your client companies and contact information.</p>
-            </header>
-
-            {error && (
-              <p className="error-message" role="alert">
-                {error}
-              </p>
-            )}
-
-            {success && (
-              <p className="success-message" role="status">
-                {success}
-              </p>
-            )}
-
-            <section className="welcome-card jobs-card">
-              <div className="jobs-heading">
-                <div>
-                  <h2>Client Companies</h2>
-                  <p>
-                    {loading
-                      ? <><Spinner />Loading client records…</>
-                      : `${filteredClients.length} matching client record(s)`}
-                  </p>
-                </div>
-
-                {canManageClients && (
-                <button data-tour="add-client"
-                  type="button"
-                  onClick={startAddClient}
-                  disabled={saving}
-                >
-                  + Add Client
-                </button>
-                )}
-              </div>
-
-                            <div className="client-filters">
-                <input
-                  type="text"
-                  placeholder="Search by company name..."
-                  value={clientSearch}
-                  onChange={(event) => setClientSearch(event.target.value)}
-                  aria-label="Search clients by company name"
-                />
-
-                <select
-                  value={clientStatusFilter}
-                  onChange={(event) => setClientStatusFilter(event.target.value)}
-                  aria-label="Filter clients by status"
-                >
-                  <option value="ALL">All Statuses</option>
-                  <option value="ACTIVE">Active</option>
-                  <option value="INACTIVE">Inactive</option>
-                </select>
-
-                <select
-                  value={clientContactFilter}
-                  onChange={(event) => setClientContactFilter(event.target.value)}
-                  aria-label="Filter clients by contact type"
-                >
-                  <option value="ALL">All Contact Types</option>
-                  {CONTACT_TYPE_OPTIONS.map((type) => <option key={type} value={type}>{CONTACT_TYPE_LABELS[type]}</option>)}
-                </select>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setClientSearch('')
-                    setClientStatusFilter('ACTIVE')
-                    setClientContactFilter('ALL')
-                  }}
-                >
-                  Clear Filters
-                </button>
-              </div>
-              {showClientForm && token && (
-                <ClientFormPanel
-                  key={editingClientId ?? 'new'}
-                  token={token}
-                  client={clients.find((item) => item.id === editingClientId) ?? null}
-                  onCancel={cancelClientForm}
-                  onSaved={async (message) => {
-                    cancelClientForm()
-                    await loadDashboard(token)
-                    setSuccess(message)
-                  }}
-                />
-              )}
-
-              {editingContact && (
-                <form className="client-form" onSubmit={handleSaveContact}>
-                  <h3>Edit Contact</h3>
-
-                  <label htmlFor="edit-contact-type">Contact type *</label>
-                  <select
-                    id="edit-contact-type"
-                    required
-                    value={contactForm.contact_type}
-                    onChange={(event) =>
-                      setContactForm((current) => ({
-                        ...current,
-                        contact_type: event.target.value as ContactForm['contact_type'],
-                      }))
-                    }
-                  >
-                    {CONTACT_TYPE_OPTIONS.map((type) => <option key={type} value={type}>{CONTACT_TYPE_LABELS[type]}</option>)}
-                  </select>
-
-                  <label htmlFor="edit-contact-name">Name *</label>
-                  <input
-                    id="edit-contact-name"
-                    type="text"
-                    maxLength={200}
-                    required
-                    value={contactForm.name}
-                    onChange={(event) =>
-                      setContactForm((current) => ({
-                        ...current,
-                        name: event.target.value,
-                      }))
-                    }
-                  />
-
-                  <label htmlFor="edit-contact-designation">Designation</label>
-                  <input
-                    id="edit-contact-designation"
-                    maxLength={200}
-                    value={contactForm.designation}
-                    onChange={(event) => setContactForm((current) => ({ ...current, designation: event.target.value }))}
-                  />
-
-                  <label htmlFor="edit-contact-email">Email address</label>
-                  <input
-                    id="edit-contact-email"
-                    type="email"
-                    value={contactForm.email}
-                    onChange={(event) =>
-                      setContactForm((current) => ({
-                        ...current,
-                        email: event.target.value,
-                      }))
-                    }
-                  />
-
-                  <label htmlFor="edit-contact-phone">Phone number</label>
-                  <input
-                    id="edit-contact-phone"
-                    type="tel"
-                    maxLength={30}
-                    value={contactForm.phone}
-                    onChange={(event) =>
-                      setContactForm((current) => ({
-                        ...current,
-                        phone: event.target.value,
-                      }))
-                    }
-                  />
-
-                  <label className="checkbox-label">
-                    <input
-                      type="checkbox"
-                      checked={contactForm.is_primary}
-                      onChange={(event) =>
-                        setContactForm((current) => ({
-                          ...current,
-                          is_primary: event.target.checked,
-                        }))
-                      }
-                    />
-                    Primary contact
-                  </label>
-
-                  <div className="form-actions">
-                    <button type="submit" disabled={saving}>
-                      {saving ? <><Spinner />Saving…</> : 'Save Contact'}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={cancelContactForm}
-                      disabled={saving}
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </form>
-              )}
-			  
-			  {addingContactForClient !== null && (
-  <form className="client-form" onSubmit={handleAddContact}>
-    <h3>Add Contact</h3>
-
-    <label htmlFor="new-contact-type">Contact type *</label>
-    <select
-      id="new-contact-type"
-      required
-      value={contactForm.contact_type}
-      onChange={(event) =>
-        setContactForm((current) => ({
-          ...current,
-          contact_type: event.target.value as ContactForm['contact_type'],
-        }))
-      }
-    >
-      {CONTACT_TYPE_OPTIONS.map((type) => <option key={type} value={type}>{CONTACT_TYPE_LABELS[type]}</option>)}
-    </select>
-
-    <label htmlFor="new-contact-name">Contact name *</label>
-    <input
-      id="new-contact-name"
-      required
-      value={contactForm.name}
-      onChange={(event) =>
-        setContactForm((current) => ({
-          ...current,
-          name: event.target.value,
-        }))
-      }
-    />
-
-    <label htmlFor="new-contact-designation">Designation</label>
-    <input
-      id="new-contact-designation"
-      maxLength={200}
-      value={contactForm.designation}
-      onChange={(event) => setContactForm((current) => ({ ...current, designation: event.target.value }))}
-    />
-
-    <label htmlFor="new-contact-email">Email</label>
-    <input
-      id="new-contact-email"
-      type="email"
-      value={contactForm.email}
-      onChange={(event) =>
-        setContactForm((current) => ({
-          ...current,
-          email: event.target.value,
-        }))
-      }
-    />
-
-    <label htmlFor="new-contact-phone">Phone</label>
-    <input
-      id="new-contact-phone"
-      value={contactForm.phone}
-      onChange={(event) =>
-        setContactForm((current) => ({
-          ...current,
-          phone: event.target.value,
-        }))
-      }
-    />
-
-    <label className="checkbox-label">
-      <input
-        type="checkbox"
-        checked={contactForm.is_primary}
-        onChange={(event) =>
-          setContactForm((current) => ({
-            ...current,
-            is_primary: event.target.checked,
-          }))
-        }
-      />
-      Primary contact
-    </label>
-
-    <div className="form-actions">
-      <button type="submit" disabled={saving}>
-        {saving ? <><Spinner />Saving…</> : 'Save Contact'}
-      </button>
-
-      <button
-        type="button"
-        disabled={saving}
-        onClick={() => {
-          setAddingContactForClient(null)
-          setContactForm(emptyContactForm)
-          setError(null)
-        }}
-      >
-        Cancel
-      </button>
-    </div>
-  </form>
-)}
-
-              {loading ? (
-                <SkeletonTable rows={4} columns={7} label="Loading clients…" />
-              ) : clients.length === 0 ? (
-                <p>No client records were returned by the API.</p>
-              ) : (
-                <div className="jobs-table-wrapper">
-                  <table className="jobs-table">
-                    <thead>
-                      <tr>
-                        <th className="sno-col">S.No</th>
-                        <th>Company</th>
-                        <th>Status</th>
-                        <th>Contract</th>
-                        <th>Address</th>
-                        <th>Contacts</th>
-                        <th>JD</th>
-                        <th>Candidates</th>
-                        <th>Actions</th>
-                      </tr>
-                    </thead>
-
-                    <tbody>
-                       {filteredClients.map((client, index) => (
-                        <tr key={client.id}>
-                          <td className="sno-col">{index + 1}</td>
-                          <td>
-                            <strong>{client.company_name}</strong>
-                            <span className="job-id">
-                              Client ID: {client.id}
-                            </span>
-                            {client.notes && (
-                              <span className="client-notes">
-                                Notes: {client.notes}
-                              </span>
-                            )}
-                          </td>
-
-                          <td>
-                            <StatusBadge status={client.is_active ? 'active' : 'inactive'} />
-                          </td>
-
-                          <td>
-                            <div className="ct-cell">
-                              <ContractSummary value={client} />
-                              {client.agreement_file_name ? (
-                                canManageClients ? (
-                                  <button type="button" className="ct-agreement" onClick={() => void openClientAgreement(client)}
-                                    aria-label={`Open the agreement with ${client.company_name}`}>
-                                    Agreement
-                                  </button>
-                                ) : <span className="ct-has">Agreement on file</span>
-                              ) : (
-                                <span className="ct-badge ct-missing">No agreement</span>
-                              )}
-                            </div>
-                          </td>
-
-                          <td>{client.address || 'Not provided'}</td>
-
-                                                    <td>
-                            <div className="assigned-contact-cell">
-                              <button
-                                type="button"
-                                className="assigned-contact-toggle"
-                                aria-expanded={expandedClientContacts.includes(client.id)}
-                                onClick={() => setExpandedClientContacts((current) =>
-                                  current.includes(client.id)
-                                    ? current.filter((id) => id !== client.id)
-                                    : [...current, client.id],
-                                )}
-                              >
-                                Contacts ({client.contacts.length})
-                              </button>
-                              {expandedClientContacts.includes(client.id) && (
-                                <div className="assigned-contact-panel">
-                                  {canManageClients && (<button type="button" className="add-contact-button"
-                                    onClick={() => startAddContact(client.id)} disabled={saving}>
-                                    + Add Contact
-                                  </button>)}
-                                  {client.contacts.length === 0 ? (
-                                    <p className="no-client-contacts">No contacts added yet.</p>
-                                  ) : (
-                                    <ul className="client-contact-list">
-                                      {client.contacts.filter((contact) =>
-                                        clientContactFilter === 'ALL' || contact.contact_type === clientContactFilter,
-                                      ).map((contact) => (
-                                        <li className="client-contact-item" key={contact.id}>
-                                          <div className="client-contact-details">
-                                            <strong>{contact.name}{contact.is_primary && ' (Primary)'}</strong>
-                                            <span>Type: {CONTACT_TYPE_LABELS[contact.contact_type] ?? contact.contact_type}</span>
-                                            {contact.designation && <span>Designation: {contact.designation}</span>}
-                                            <span>Email: {contact.email || 'Not provided'}</span>
-                                            <span>Phone: {contact.phone || 'Not provided'}</span>
-                                          </div>
-                                          {canManageClients && <button type="button" onClick={() => startEditContact(client.id, contact)} disabled={saving}>Edit</button>}
-                                        </li>
-                                      ))}
-                                    </ul>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          </td>
-
-                          <td>
-                            <div className="client-assigned-jd-cell">
-                              {visibleJobs.filter((job) => job.client_id === client.id).length === 0 ? (
-                                <span className="no-assigned-jd">No assigned JD</span>
-                              ) : (
-                                <button
-                                  type="button"
-                                  className="client-jd-button"
-                                  onClick={() => {
-                                    setViewingClientJDsId(client.id)
-
-
-                                  }}
-                                  aria-label={`View ${visibleJobs.filter((job) => job.client_id === client.id).length} JDs assigned to ${client.company_name}`}
-                                >
-                                  View JDs ({visibleJobs.filter((job) => job.client_id === client.id).length})
-                                </button>
-                              )}
-                            </div>
-                          </td>
-
-                          <td>
-                            {candidateCount((item) => item.client_id === client.id) === 0 ? (
-                              <span className="no-assigned-jd">None yet</span>
-                            ) : (
-                              <button
-                                type="button"
-                                className="client-jd-button"
-                                aria-label={`View candidates for ${client.company_name}`}
-                                onClick={() => openCandidates({ clientId: client.id })}
-                              >
-                                Candidates ({candidateCount((item) => item.client_id === client.id)})
-                              </button>
-                            )}
-                          </td>
-
-                          <td>
-                            <div className="client-action-buttons">
-                              {canManageJobs && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setJobForm((current) => ({ ...current, client_id: client.id }))
-                                  setPage('jobs')
-                                  setError(null)
-                                  setSuccess(null)
-                                  setShowJobForm(true)
-                                }}
-                                disabled={saving || savingJob}
-                              >
-                                + Add Job Requirement
-                              </button>
-                              )}
-                              {canManageClients && (
-                              <button
-                                type="button"
-                                onClick={() => startEditClient(client)}
-                                disabled={saving}
-                              >
-                                Edit Client
-                              </button>
-                              )}
-                              {canManageClients && (
-                                <button
-                                  type="button"
-                                  className={client.is_active ? 'da-deactivate' : 'da-activate'}
-                                  disabled={togglingId !== null}
-                                  aria-label={`${client.is_active ? 'Deactivate' : 'Activate'} client ${client.company_name}`}
-                                  onClick={() => void toggleActive('client', client.id, client.company_name, !client.is_active)}
-                                >
-                                  {togglingId === `client-${client.id}` ? <><Spinner />Saving…</> : client.is_active ? 'Deactivate' : 'Activate'}
-                                </button>
-                              )}
-                              {!canManageJobs && !canManageClients && <span className="cd-muted">View only</span>}
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </section>
-          </>
+          <ClientsPage
+            token={token}
+            clients={clients}
+            jobs={visibleJobs}
+            loading={loading}
+            error={error}
+            success={success}
+            setError={setError}
+            setSuccess={setSuccess}
+            reload={() => loadDashboard(token)}
+            canManageClients={canManageClients}
+            canManageJobs={canManageJobs}
+            candidateCount={candidateCount}
+            openCandidates={openCandidates}
+            onAddJob={(clientId) => {
+              setJobForm((current) => ({ ...current, client_id: clientId }))
+              setPage('jobs')
+              setError(null)
+              setSuccess(null)
+              setShowJobForm(true)
+            }}
+            onViewJDs={setViewingClientJDsId}
+            togglingId={togglingId}
+            toggleActive={toggleActive}
+          />
         )}
       {viewingClientJDsId !== null && clients.some((client) => client.id === viewingClientJDsId) && (
         <ClientPositionsModal

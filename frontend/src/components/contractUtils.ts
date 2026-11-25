@@ -37,3 +37,21 @@ export function contractError(type: ContractType | '', start: string, end: strin
   }
   return null
 }
+
+export type ContactForm = {
+  contact_type: ContactType
+  name: string
+  designation: string
+  email: string
+  phone: string
+  is_primary: boolean
+}
+
+export const emptyContactForm: ContactForm = {
+  contact_type: 'SPOC',
+  name: '',
+  designation: '',
+  email: '',
+  phone: '',
+  is_primary: true,
+}
