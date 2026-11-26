@@ -2234,7 +2234,8 @@ button.sidebar-identity .sidebar-identity-text > small {
   background: conic-gradient(from var(--lb-angle), transparent 0deg, rgba(255, 70, 90, .95) 40deg, transparent 90deg, transparent 180deg, rgba(40, 230, 255, .95) 220deg, transparent 270deg);
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
   filter: drop-shadow(0 0 .8cqw rgba(120, 210, 255, .7));
   mix-blend-mode: screen;
   animation: lb-orbit 6s linear infinite;
