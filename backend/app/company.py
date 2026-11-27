@@ -6,6 +6,7 @@ always opens instantly. LinkedIn sometimes refuses requests from servers; then t
 count stays on the card, and the Super Admin can still type the number in by hand.
 The previous count is kept so the card can show the growth.
 """
+import hmac
 import html
 import os
 import re
@@ -13,7 +14,7 @@ import threading
 from datetime import datetime, timedelta, timezone
 
 import httpx
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -166,3 +167,19 @@ def update_linkedin(payload: FollowersUpdate, db: Session = Depends(get_db), cur
     db.commit()
     db.refresh(organization)
     return _payload(organization, current_user)
+
+
+@router.post("/linkedin/push")
+def push_linkedin(payload: FollowersUpdate, x_linkedin_secret: str = Header(default=""), db: Session = Depends(get_db)):
+    """A count read from LinkedIn somewhere LinkedIn does answer (e.g. a PC; see app/push_linkedin.py).
+    LinkedIn blocks hosting servers such as Render's, so the server cannot always read it itself."""
+    secret = os.getenv("LINKEDIN_PUSH_SECRET", "")
+    if not secret or not hmac.compare_digest(x_linkedin_secret, secret):
+        raise HTTPException(status_code=403, detail="Wrong or missing LinkedIn push secret")
+    now = datetime.now(timezone.utc)
+    # shortcut: updates every organization (the demo has one); key it by organization if there are ever several.
+    for organization in db.query(Organization).all():
+        _save(organization, payload.followers, "linkedin")
+        organization.linkedin_read_at = organization.linkedin_checked_at = now
+    db.commit()
+    return {"followers": payload.followers}

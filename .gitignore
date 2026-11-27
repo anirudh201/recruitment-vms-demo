@@ -64,3 +64,4 @@ openapi-check.json
 
 # Uploaded JD documents (user data, not source code)
 backend/uploads/
+backend/linkedin-push.log
