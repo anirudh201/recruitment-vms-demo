@@ -174,3 +174,13 @@ def test_super_admin_deletes_candidate_data(api_client, test_db, test_context, b
     assert api_client.delete(f"/candidates/{cid}", headers=headers).status_code == 200
     assert test_db.get(Candidate, cid) is None and test_db.query(CandidateSubmission).count() == 0
     assert "Kiran" not in test_db.query(AuditLog).order_by(AuditLog.id.desc()).first().summary
+
+
+def test_linkedin_push_needs_the_secret(api_client, test_db, test_context, monkeypatch):
+    monkeypatch.setenv("LINKEDIN_PUSH_SECRET", "push-secret")
+    assert api_client.post("/company/linkedin/push", json={"followers": 566}).status_code == 403
+    ok = api_client.post("/company/linkedin/push", json={"followers": 566}, headers={"X-Linkedin-Secret": "push-secret"})
+    assert ok.status_code == 200
+    test_db.refresh(test_context["organization"])
+    assert test_context["organization"].linkedin_followers == 566
+    assert test_context["organization"].linkedin_source == "linkedin"
