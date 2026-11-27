@@ -67,6 +67,8 @@ export type Job = {
 // One candidate submitted to one job (GET /candidates/submissions).
 export type CandidateSubmission = {
   id: number
+  // the TAS who owns the job: only they (or the Super Admin) may change the status
+  job_recruiter_id?: number | null
   candidate_id: number
   candidate_name: string
   // null for client logins when candidate contact details are hidden from clients
@@ -101,6 +103,8 @@ export type CandidateSubmission = {
   resume_file_name?: string | null
   // annual CTC offered, in rupees (used for revenue)
   offered_ctc?: number | null
+  expected_joining_date?: string | null
+  joining_date?: string | null
 }
 
 export type CandidatePermissions = {
@@ -145,6 +149,8 @@ export type SubmitCandidateInput = {
   primary_skills?: string | null
   resume_filename?: string | null
   notes?: string | null
+  // the candidate agreed to their details being stored and shared (needed once per candidate)
+  consent?: boolean
 }
 
 export type CreateJobInput = {
@@ -172,6 +178,9 @@ export type ParsedJobDescription = Partial<Omit<CreateJobInput, 'client_id' | 's
   notice?: string | null
 }
 
+// FULL_TIME = ongoing contract (no end date); FIXED_TERM = has an end date
+export type ContractType = 'FULL_TIME' | 'FIXED_TERM'
+
 export type Vendor = {
   id: number
   organization_id: number
@@ -179,14 +188,21 @@ export type Vendor = {
   contact_name: string | null
   contact_email: string | null
   contact_phone: string | null
+  contract_type?: ContractType | null
+  contract_start?: string | null
+  contract_end?: string | null
   is_active: boolean
 }
+
+// SPOC = day-to-day contact, FINANCE = billing / accounts, MANAGER = hiring or company manager
+export type ContactType = 'SPOC' | 'HR' | 'FINANCE' | 'MANAGER' | 'OTHER'
 
 
 export type ClientContact = {
   id: number
-  contact_type: 'HR' | 'FINANCE' | 'OTHER'
+  contact_type: ContactType
   name: string
+  designation?: string | null
   email: string | null
   phone: string | null
   is_primary: boolean
@@ -201,6 +217,15 @@ export type Client = {
   notes: string | null
   // fee DM&I charges, % of the hire's annual CTC (null = default 8.33%)
   fee_percent?: number | null
+  contract_type?: ContractType | null
+  contract_start?: string | null
+  contract_end?: string | null
+  gstin?: string | null
+  pan_number?: string | null
+  payment_terms?: string | null
+  replacement_period?: string | null
+  agreement_file_name?: string | null
+  agreement_uploaded_at?: string | null
   is_active: boolean
   created_at: string
   contacts: ClientContact[]
@@ -269,6 +294,11 @@ export async function login(
       throw new Error('Invalid email or password.')
     }
 
+    if (response.status === 429) {
+      const data = await response.json().catch(() => ({}))
+      throw new Error(typeof data?.detail === 'string' ? data.detail : 'Too many wrong passwords. Try again in 15 minutes.')
+    }
+
     if (response.status === 403) {
       // e.g. "Your company's access has been deactivated…" for a partner/client whose company is paused
       const data = await response.json().catch(() => ({}))
@@ -324,7 +354,7 @@ export function getSubmissionHistory(token: string, submissionId: number): Promi
 
 // Like request(), but keeps the server's own message (e.g. "already submitted for this
 // job") so the form can show exactly what went wrong.
-async function sendCandidateRequest<T>(path: string, token: string, method: 'POST' | 'PATCH' | 'DELETE', body?: unknown): Promise<T> {
+async function sendCandidateRequest<T>(path: string, token: string, method: 'POST' | 'PUT' | 'PATCH' | 'DELETE', body?: unknown): Promise<T> {
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method,
     headers: {
@@ -368,44 +398,17 @@ export function updateSubmissionStatus(
 }
 
 // Attach (or replace) the original JD document on an existing job.
-export async function uploadJobJDFile(token: string, jobId: number, file: File): Promise<Job> {
-  const formData = new FormData()
-  formData.append('file', file)
-  const response = await fetch(`${API_BASE_URL}/jobs/${jobId}/jd-file`, {
-    method: 'POST',
-    // Do not set Content-Type: the browser adds the multipart boundary itself.
-    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-    body: formData,
-  })
-  const data = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(data.detail || `JD file upload failed (${response.status}).`)
-  return data as Job
+export function uploadJobJDFile(token: string, jobId: number, file: File): Promise<Job> {
+  return sendFile(`/jobs/${jobId}/jd-file`, token, file, 'JD file upload failed')
 }
 
-// Download the original JD document. The API needs the Authorization header, so a
-// plain <a href> cannot be used; the caller turns the Blob into an object URL.
-export async function fetchJobJDFile(token: string, jobId: number): Promise<Blob> {
-  const response = await fetch(`${API_BASE_URL}/jobs/${jobId}/jd-file`, {
-    headers: { Authorization: `Bearer ${token}` },
-  })
-  if (!response.ok) {
-    const data = await response.json().catch(() => ({}))
-    throw new Error(data.detail || `Unable to open the JD file (${response.status}).`)
-  }
-  return response.blob()
+// Download the original JD document.
+export function fetchJobJDFile(token: string, jobId: number): Promise<Blob> {
+  return fetchBlob(`/jobs/${jobId}/jd-file`, token, 'Unable to open the JD file')
 }
 
-export async function parseJobDescription(token: string, file: File): Promise<ParsedJobDescription> {
-  const formData = new FormData()
-  formData.append('file', file)
-  const response = await fetch(`${API_BASE_URL}/jobs/parse-jd`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-    body: formData,
-  })
-  const data = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(data.detail || `JD parsing failed (${response.status}).`)
-  return data as ParsedJobDescription
+export function parseJobDescription(token: string, file: File): Promise<ParsedJobDescription> {
+  return sendFile('/jobs/parse-jd', token, file, 'JD parsing failed')
 }
 
 
@@ -417,7 +420,7 @@ export function createVendor(
   token: string,
   input: CreateVendorInput,
 ) {
-  return sendRequest<Vendor>('/vendors', token, 'POST', input)
+  return sendCandidateRequest<Vendor>('/vendors', token, 'POST', input)
 }
 
 export type CreateVendorInput = {
@@ -425,6 +428,13 @@ export type CreateVendorInput = {
   contact_name?: string | null
   contact_email?: string | null
   contact_phone?: string | null
+  contract_type?: ContractType | null
+  contract_start?: string | null
+  contract_end?: string | null
+}
+
+export function updateVendor(token: string, vendorId: number, input: Partial<CreateVendorInput>): Promise<Vendor> {
+  return sendCandidateRequest<Vendor>(`/vendors/${vendorId}`, token, 'PATCH', input)
 }
 
 export type CreateClientInput = {
@@ -432,14 +442,23 @@ export type CreateClientInput = {
   address?: string | null
   notes?: string | null
   fee_percent?: number | null
+  contract_type?: ContractType | null
+  contract_start?: string | null
+  contract_end?: string | null
+  gstin?: string | null
+  pan_number?: string | null
+  payment_terms?: string | null
+  replacement_period?: string | null
+  contacts?: CreateClientContactInput[]
   is_active?: boolean
 }
 
 export type UpdateClientInput = Partial<CreateClientInput>
 
 export type CreateClientContactInput = {
-  contact_type: 'HR' | 'FINANCE' | 'OTHER'
+  contact_type: ContactType
   name: string
+  designation?: string | null
   email?: string | null
   phone?: string | null
   is_primary?: boolean
@@ -487,7 +506,7 @@ export function createClient(
   token: string,
   input: CreateClientInput,
 ) {
-  return sendRequest<Client>('/clients', token, 'POST', input)
+  return sendCandidateRequest<Client>('/clients', token, 'POST', input)
 }
 
 export function updateClient(
@@ -495,12 +514,7 @@ export function updateClient(
   clientId: number,
   input: UpdateClientInput,
 ) {
-  return sendRequest<Client>(
-    `/clients/${clientId}`,
-    token,
-    'PATCH',
-    input,
-  )
+  return sendCandidateRequest<Client>(`/clients/${clientId}`, token, 'PATCH', input)
 }
 
 export function createClientContact(
@@ -531,26 +545,24 @@ export function updateClientContact(
 }
 
 
-export async function requestPasswordReset(email: string): Promise<{ message: string }> {
-  const response = await fetch(`${API_BASE_URL}/auth/forgot-password`, {
+// Signed-out POST used by the password-reset screens.
+async function postPublic(path: string, body: object): Promise<{ message: string }> {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({ email }),
+    body: JSON.stringify(body),
   })
   const data = await response.json().catch(() => ({}))
   if (!response.ok) throw new Error(data.detail || `Request failed (${response.status}).`)
   return data as { message: string }
 }
 
-export async function resetPassword(token: string, newPassword: string): Promise<{ message: string }> {
-  const response = await fetch(`${API_BASE_URL}/auth/reset-password`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({ token, new_password: newPassword }),
-  })
-  const data = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(data.detail || `Request failed (${response.status}).`)
-  return data as { message: string }
+export function requestPasswordReset(email: string): Promise<{ message: string }> {
+  return postPublic('/auth/forgot-password', { email })
+}
+
+export function resetPassword(token: string, newPassword: string): Promise<{ message: string }> {
+  return postPublic('/auth/reset-password', { token, new_password: newPassword })
 }
 
 export function getJobAssignments(token: string): Promise<JobAssignment[]> {
@@ -696,9 +708,9 @@ export type ResumeFields = {
   primary_skills: string | null
 }
 
-async function sendFile<T>(path: string, token: string, file: File): Promise<T> {
+async function sendFile<T>(path: string, token: string, files: File | File[], failMessage = 'Upload failed', field = 'file'): Promise<T> {
   const formData = new FormData()
-  formData.append('file', file)
+  for (const file of Array.isArray(files) ? files : [files]) formData.append(field, file)
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
@@ -707,9 +719,20 @@ async function sendFile<T>(path: string, token: string, file: File): Promise<T> 
   const data = await response.json().catch(() => ({}))
   if (!response.ok) {
     if (response.status === 401) throw new Error('Your session has expired. Please sign in again.')
-    throw new Error(typeof data.detail === 'string' ? data.detail : `Upload failed (${response.status}).`)
+    throw new Error(typeof data.detail === 'string' ? data.detail : `${failMessage} (${response.status}).`)
   }
   return data as T
+}
+
+// GET a file. The API needs the Authorization header, so a plain <a href> cannot be
+// used; the caller turns the Blob into an object URL.
+async function fetchBlob(path: string, token: string, failMessage: string): Promise<Blob> {
+  const response = await fetch(`${API_BASE_URL}${path}`, { headers: { Authorization: `Bearer ${token}` } })
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}))
+    throw new Error(typeof data.detail === 'string' ? data.detail : `${failMessage} (${response.status}).`)
+  }
+  return response.blob()
 }
 
 // Suggest form values from a resume (nothing is stored).
@@ -721,15 +744,8 @@ export function uploadSubmissionResume(token: string, submissionId: number, file
   return sendFile(`/candidates/submissions/${submissionId}/resume`, token, file)
 }
 
-export async function fetchSubmissionResume(token: string, submissionId: number): Promise<Blob> {
-  const response = await fetch(`${API_BASE_URL}/candidates/submissions/${submissionId}/resume`, {
-    headers: { Authorization: `Bearer ${token}` },
-  })
-  if (!response.ok) {
-    const data = await response.json().catch(() => ({}))
-    throw new Error(typeof data.detail === 'string' ? data.detail : `Unable to open the resume (${response.status}).`)
-  }
-  return response.blob()
+export function fetchSubmissionResume(token: string, submissionId: number): Promise<Blob> {
+  return fetchBlob(`/candidates/submissions/${submissionId}/resume`, token, 'Unable to open the resume')
 }
 
 // ---------------------------------------------------------------------------
@@ -826,17 +842,10 @@ export function getReport(token: string, key: string, filters: ReportFilters, pa
   return request<ReportPage>(`/reports/${key}${reportQuery(filters, { page: String(page), page_size: '100' })}`, token)
 }
 
-export async function downloadReportExcel(token: string, key: string, filters: ReportFilters): Promise<Blob> {
+export function downloadReportExcel(token: string, key: string, filters: ReportFilters): Promise<Blob> {
   // dates in the file follow this computer's timezone
   const tzOffset = String(-new Date().getTimezoneOffset())
-  const response = await fetch(`${API_BASE_URL}/reports/${key}/export${reportQuery(filters, { tz_offset: tzOffset })}`, {
-    headers: { Authorization: `Bearer ${token}` },
-  })
-  if (!response.ok) {
-    const data = await response.json().catch(() => ({}))
-    throw new Error(typeof data.detail === 'string' ? data.detail : `The Excel file could not be created (${response.status}).`)
-  }
-  return response.blob()
+  return fetchBlob(`/reports/${key}/export${reportQuery(filters, { tz_offset: tzOffset })}`, token, 'The Excel file could not be created')
 }
 
 // ---------------------------------------------------------------------------
@@ -882,13 +891,11 @@ export function updateFeedback(token: string, id: number, changes: { status?: Fe
   return sendCandidateRequest<FeedbackItem>(`/feedback/${id}`, token, 'PATCH', changes)
 }
 
-export async function downloadFeedbackExcel(token: string, filters: { status?: string; kind?: string } = {}): Promise<Blob> {
+export function downloadFeedbackExcel(token: string, filters: { status?: string; kind?: string } = {}): Promise<Blob> {
   const params = new URLSearchParams({ tz_offset: String(-new Date().getTimezoneOffset()) })
   if (filters.status) params.set('status', filters.status)
   if (filters.kind) params.set('kind', filters.kind)
-  const response = await fetch(`${API_BASE_URL}/feedback/export?${params}`, { headers: { Authorization: `Bearer ${token}` } })
-  if (!response.ok) throw new Error(`The Excel file could not be created (${response.status}).`)
-  return response.blob()
+  return fetchBlob(`/feedback/export?${params}`, token, 'The Excel file could not be created')
 }
 
 // Edit a job's details (Super Admin). Only the fields sent are changed.
@@ -994,32 +1001,270 @@ export function uploadTalentResume(token: string, candidateId: number, file: Fil
   return sendFile(`/talent/candidates/${candidateId}/resume`, token, file)
 }
 
-export async function bulkUploadTalent(token: string, files: File[]): Promise<BulkResult> {
-  const formData = new FormData()
-  for (const file of files) formData.append('files', file)
-  const response = await fetch(`${API_BASE_URL}/talent/bulk`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-    body: formData,
-  })
-  const data = await response.json().catch(() => ({}))
-  if (!response.ok) {
-    if (response.status === 401) throw new Error('Your session has expired. Please sign in again.')
-    throw new Error(typeof data.detail === 'string' ? data.detail : `Upload failed (${response.status}).`)
-  }
-  return data as BulkResult
+export function bulkUploadTalent(token: string, files: File[]): Promise<BulkResult> {
+  return sendFile('/talent/bulk', token, files, 'Upload failed', 'files')
 }
 
 export function reindexTalent(token: string): Promise<{ indexed: number; checked: number }> {
   return request('/talent/reindex', token, { method: 'POST' })
 }
 
-export async function fetchTalentResume(token: string, card: Pick<TalentCard, 'cv_kind' | 'cv_id'>): Promise<Blob> {
+export function fetchTalentResume(token: string, card: Pick<TalentCard, 'cv_kind' | 'cv_id'>): Promise<Blob> {
   const path = card.cv_kind === 'profile' ? `/talent/candidates/${card.cv_id}/resume` : `/candidates/submissions/${card.cv_id}/resume`
-  const response = await fetch(`${API_BASE_URL}${path}`, { headers: { Authorization: `Bearer ${token}` } })
+  return fetchBlob(path, token, 'Unable to open the resume')
+}
+
+// ---------------------------------------------------------------------------
+// Client agreements
+// ---------------------------------------------------------------------------
+
+// Details suggested from a signed agreement (all optional: whatever could be found)
+export type AgreementDetails = {
+  readable: boolean
+  company_name?: string | null
+  address?: string | null
+  contract_type?: ContractType | null
+  contract_start?: string | null
+  contract_end?: string | null
+  fee_percent?: number | null
+  payment_terms?: string | null
+  replacement_period?: string | null
+  gstin?: string | null
+  pan_number?: string | null
+  contacts?: Array<{ contact_type: ContactType; name: string; designation?: string | null; email: string | null; phone: string | null }>
+}
+
+export function readClientAgreement(token: string, file: File): Promise<AgreementDetails> {
+  return sendFile<AgreementDetails>('/clients/agreement/read', token, file)
+}
+
+export function uploadClientAgreement(token: string, clientId: number, file: File): Promise<Client> {
+  return sendFile<Client>(`/clients/${clientId}/agreement`, token, file)
+}
+
+export function fetchClientAgreement(token: string, clientId: number): Promise<Blob> {
+  return fetchBlob(`/clients/${clientId}/agreement`, token, 'Unable to open the agreement')
+}
+
+// ---------------------------------------------------------------------------
+// Billing (Super Admin)
+// ---------------------------------------------------------------------------
+
+export type InvoiceStatus = 'TO_BILL' | 'INVOICED' | 'PAID'
+
+export type BillingContact = {
+  contact_type: ContactType
+  name: string
+  designation: string | null
+  email: string | null
+  phone: string | null
+  is_primary: boolean
+}
+
+export type BillingItem = {
+  submission_id: number
+  candidate_name: string
+  candidate_email: string | null
+  job_id: number
+  job_title: string
+  client_id: number | null
+  client_name: string
+  payment_terms: string | null
+  gstin: string | null
+  tas_name: string | null
+  partner_name: string | null
+  joined_at: string
+  ctc: number
+  ctc_source: 'candidate' | 'job' | 'missing'
+  fee_percent: number
+  amount: number
+  invoice_status: InvoiceStatus
+  invoice_number: string | null
+  invoice_date: string | null
+  payment_date: string | null
+  billing_note: string | null
+  contacts: BillingContact[]
+  client_address: string | null
+  joining_date: string
+  expected_joining_date: string | null
+  replacement_period: string | null
+  replacement_ends: string | null
+}
+
+// DM&I's own details printed on invoices (COMPANY_* settings on the server)
+export type InvoiceIssuer = {
+  name: string
+  address: string | null
+  gstin: string | null
+  pan: string | null
+  bank_name: string | null
+  bank_account: string | null
+  bank_ifsc: string | null
+  bank_branch: string | null
+}
+
+export type BillingSummary = {
+  default_fee_percent: number
+  totals: Record<InvoiceStatus, { count: number; amount: number }>
+  items: BillingItem[]
+  issuer?: InvoiceIssuer
+}
+
+export function getBilling(token: string): Promise<BillingSummary> {
+  return request<BillingSummary>('/billing', token)
+}
+
+export type BillingUpdate = {
+  invoice_status?: InvoiceStatus
+  invoice_number?: string | null
+  invoice_date?: string | null
+  payment_date?: string | null
+  billing_note?: string | null
+}
+
+export function updateBilling(token: string, submissionId: number, input: BillingUpdate): Promise<BillingItem> {
+  return sendCandidateRequest<BillingItem>(`/billing/${submissionId}`, token, 'PATCH', input)
+}
+
+// ---------------------------------------------------------------------------
+// DM&I's own LinkedIn page and website (dashboard card)
+// ---------------------------------------------------------------------------
+
+export type CompanyLinks = {
+  linkedin_url: string
+  website_url: string
+  followers: number | null
+  followers_updated_at: string | null
+  previous_followers: number | null
+  previous_updated_at: string | null
+  source: 'linkedin' | 'manual' | null
+  read_from_linkedin_at: string | null
+  checked_at: string | null
+  refreshed?: boolean | null
+  can_update: boolean
+}
+
+export function getCompanyLinks(token: string): Promise<CompanyLinks> {
+  return request<CompanyLinks>('/company/linkedin', token)
+}
+
+// Read the count from LinkedIn now
+export function refreshLinkedInFollowers(token: string): Promise<CompanyLinks> {
+  return sendCandidateRequest<CompanyLinks>('/company/linkedin/refresh', token, 'POST')
+}
+
+// Type the count in by hand (when LinkedIn will not share it)
+export function updateLinkedInFollowers(token: string, followers: number): Promise<CompanyLinks> {
+  return sendCandidateRequest<CompanyLinks>('/company/linkedin', token, 'PUT', { followers })
+}
+
+// ---------------------------------------------------------------------------
+// Admin: temporary password, activity log, backup
+// ---------------------------------------------------------------------------
+
+export function adminResetPassword(token: string, userId: number, newPassword: string): Promise<{ message: string }> {
+  return sendCandidateRequest(`/users/${userId}/password`, token, 'POST', { new_password: newPassword })
+}
+
+export type ActivityEntry = { id: number; action: string; summary: string; user_email: string | null; created_at: string }
+export type ActivityPage = { page: number; has_more: boolean; items: ActivityEntry[] }
+
+export function getActivity(token: string, filters: { q?: string; action?: string; page?: number }): Promise<ActivityPage> {
+  const params = new URLSearchParams()
+  if (filters.q?.trim()) params.set('q', filters.q.trim())
+  if (filters.action) params.set('action', filters.action)
+  params.set('page', String(filters.page ?? 1))
+  return request<ActivityPage>(`/audit-logs?${params}`, token)
+}
+
+export function downloadBackup(token: string): Promise<Blob> {
+  return fetchBlob('/audit-logs/backup', token, 'Unable to create the backup')
+}
+
+// ---------------------------------------------------------------------------
+// Candidates: delete on request, joining dates, interviews
+// ---------------------------------------------------------------------------
+
+export function deleteCandidateData(token: string, candidateId: number): Promise<{ message: string }> {
+  return sendCandidateRequest(`/candidates/${candidateId}`, token, 'DELETE')
+}
+
+export function setJoiningDates(
+  token: string,
+  submissionId: number,
+  dates: { expected_joining_date?: string | null; joining_date?: string | null },
+): Promise<CandidateSubmission> {
+  return sendCandidateRequest(`/candidates/submissions/${submissionId}/joining`, token, 'PATCH', dates)
+}
+
+export type InterviewMode = 'ONLINE' | 'IN_PERSON' | 'PHONE'
+export type Interview = {
+  id: number
+  submission_id: number
+  candidate_name: string
+  job_id: number
+  job_title: string
+  client_name: string | null
+  scheduled_at: string
+  round: string
+  mode: InterviewMode
+  interviewer: string | null
+  location: string | null
+  notes: string | null
+}
+export type InterviewInput = Pick<Interview, 'scheduled_at' | 'round' | 'mode' | 'interviewer' | 'location' | 'notes'>
+
+export function getInterviews(token: string, submissionId: number): Promise<Interview[]> {
+  return request<Interview[]>(`/candidates/submissions/${submissionId}/interviews`, token)
+}
+
+export function scheduleInterview(token: string, submissionId: number, input: InterviewInput): Promise<Interview> {
+  return sendCandidateRequest(`/candidates/submissions/${submissionId}/interviews`, token, 'POST', input)
+}
+
+export function cancelInterview(token: string, interviewId: number): Promise<{ message: string }> {
+  return sendCandidateRequest(`/candidates/interviews/${interviewId}`, token, 'DELETE')
+}
+
+export function getUpcomingInterviews(token: string): Promise<Interview[]> {
+  return request<Interview[]>('/candidates/interviews/upcoming', token)
+}
+
+// ---------------------------------------------------------------------------
+// Public job link (no sign-in)
+// ---------------------------------------------------------------------------
+
+export type PublicJob = {
+  title: string
+  location: string
+  work_arrangement: string | null
+  min_experience: number
+  max_experience: number | null
+  qualification: string | null
+  mandatory_skills: string | null
+  preferred_skills: string | null
+  description: string
+}
+
+export function getShareRef(token: string, jobId: number): Promise<{ ref: string; is_open: boolean }> {
+  return request(`/public/share/${jobId}`, token)
+}
+
+export async function getPublicJob(ref: string): Promise<PublicJob> {
+  const response = await fetch(`${API_BASE_URL}/public/jobs/${encodeURIComponent(ref)}`, { headers: { Accept: 'application/json' } })
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : `Unable to load the job (${response.status}).`)
+  return data as PublicJob
+}
+
+export async function applyToPublicJob(ref: string, form: FormData): Promise<{ message: string }> {
+  const response = await fetch(`${API_BASE_URL}/public/jobs/${encodeURIComponent(ref)}/apply`, {
+    method: 'POST', headers: { Accept: 'application/json' }, body: form,
+  })
+  const data = await response.json().catch(() => ({}))
   if (!response.ok) {
-    const data = await response.json().catch(() => ({}))
-    throw new Error(typeof data.detail === 'string' ? data.detail : `Unable to open the resume (${response.status}).`)
+    const detail = data?.detail
+    throw new Error(typeof detail === 'string' ? detail : Array.isArray(detail) ? 'Please check the highlighted details.' : `Unable to apply (${response.status}).`)
   }
-  return response.blob()
+  return data as { message: string }
 }

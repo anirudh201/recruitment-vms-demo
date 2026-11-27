@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
+from app.audit import record
 from app.db_dependencies import get_db
 from app.dependencies import require_permission
 from app.models import Client, Job, JobVendorAssignment, User, Vendor
@@ -429,6 +430,7 @@ def create_job(
         **job_data,
     )
     db.add(job)
+    record(db, current_user, "job.create", f"Created job '{job.title}' ({job.status})")
     db.commit()
     db.refresh(job)
     return _job_for(current_user, job)
@@ -531,6 +533,14 @@ def get_job_permissions(
     }
 
 
+def _org_job(db: Session, current_user: User, job_id: int) -> Job:
+    """The job with this id in the user's organization, or a 404."""
+    job = db.get(Job, job_id)
+    if job is None or job.organization_id != current_user.organization_id:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return job
+
+
 @router.get("/{job_id}", response_model=JobResponse)
 def get_job(
     job_id: int,
@@ -552,14 +562,7 @@ def update_job(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("jobs.manage")),
 ):
-    job = db.get(Job, job_id)
-
-    if job is None:
-        raise HTTPException(status_code=404, detail="Job not found")
-
-    if job.organization_id != current_user.organization_id:
-        raise HTTPException(status_code=404, detail="Job not found")
-
+    job = _org_job(db, current_user, job_id)
     changes = payload.model_dump(exclude_unset=True)
 
     if "status" in changes and not is_super_admin(current_user):
@@ -596,8 +599,14 @@ def update_job(
     if budget_min is not None and budget_max is not None and budget_max < budget_min:
         raise HTTPException(status_code=422, detail="Invalid budget range")
 
+    changed = {field: value for field, value in changes.items() if getattr(job, field) != value}
     for field, value in changes.items():
         setattr(job, field, value)
+    if changed:
+        details = ", ".join(
+            f"{field} → {value}" if field in ("status", "is_active", "recruiter_id", "openings", "budget_min", "budget_max")
+            else field for field, value in changed.items())
+        record(db, current_user, "job.update", f"Edited job '{job.title}' (#{job.id}): {details}")
 
     db.commit()
     db.refresh(job)
@@ -612,9 +621,7 @@ async def upload_job_jd_file(
     current_user: User = Depends(require_permission("jobs.manage")),
 ):
     """Attach (or replace) the original JD file (PDF, Word, text or image) on a job."""
-    job = db.get(Job, job_id)
-    if job is None or job.organization_id != current_user.organization_id:
-        raise HTTPException(status_code=404, detail="Job not found")
+    job = _org_job(db, current_user, job_id)
 
     original_name = Path(file.filename or "").name
     content = await file.read()
@@ -670,11 +677,8 @@ def assign_vendor(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_permission("jobs.manage")),
 ):
-    job = db.get(Job, job_id)
+    job = _org_job(db, current_user, job_id)
     vendor = db.get(Vendor, vendor_id)
-
-    if job is None or job.organization_id != current_user.organization_id:
-        raise HTTPException(status_code=404, detail="Job not found")
     if not job.is_active:
         raise HTTPException(status_code=409, detail="This job is deactivated. Activate it before assigning partners.")
 
@@ -718,9 +722,7 @@ def unassign_vendor(
 ):
     """Stop a partner working on a job. The assignment is deactivated, not deleted,
     so earlier submissions and their history stay intact."""
-    job = db.get(Job, job_id)
-    if job is None or job.organization_id != current_user.organization_id:
-        raise HTTPException(status_code=404, detail="Job not found")
+    _org_job(db, current_user, job_id)
 
     assignment = db.scalar(
         select(JobVendorAssignment).where(

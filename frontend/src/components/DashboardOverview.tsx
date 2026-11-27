@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react'
 import { Skeleton } from './Loading'
 import type { CandidateSubmission, Client, Job } from '../api/client'
-import { DROPPED_STATUSES, PERIOD_LABELS, PLACED_STATUSES, computeDashboard, getPeriodRange, niceTicks, type Period } from '../dashboardStats'
+import { DROPPED_STATUSES, PERIOD_LABELS, PLACED_STATUSES, computeDashboard, getPeriodRange, niceTicks, statusLabel, type Period } from '../dashboardStats'
 import RecruiterBoard from './RecruiterBoard'
 import RevenueCard from './RevenueCard'
+import CompanyCard from './CompanyCard'
+import { UpcomingInterviews } from './CandidateExtras'
 
 type Props = {
   jobs: Job[]
@@ -218,7 +220,7 @@ export default function DashboardOverview({
         </button>
       </div>
 
-      <div className="vx-top-row">
+      <div className={`vx-top-row${token ? ' vx-top-3' : ''}`}>
         <section className="vx-card vx-kpi-card" aria-label="Job statistics">
           <Kpi
             label="Your Jobs"
@@ -262,6 +264,8 @@ export default function DashboardOverview({
           pct={stats.pipeline.inProcessPct}
           loading={loading}
         />
+
+        {token && <CompanyCard token={token} />}
       </div>
 
       <div className="vx-period" role="group" aria-label="Period for submissions">
@@ -277,6 +281,8 @@ export default function DashboardOverview({
           </button>
         ))}
       </div>
+
+      {showRecruiters && token && <UpcomingInterviews token={token} hideClients={hideClients} />}
 
       <div className={`vx-bottom-row${showRecruiters ? ' vx-bottom-3' : ''}`}>
         <section className="vx-card" aria-label="Top active jobs">
@@ -346,7 +352,7 @@ export default function DashboardOverview({
               <ul className="vx-stage-list">
                 {visibleStages.map((stage) => (
                   <li key={stage.status}>
-                    <span>{stage.status}</span>
+                    <span>{statusLabel(stage.status)}</span>
                     <span className="vx-stage-bar">
                       <i
                         className={PLACED_STATUSES.includes(stage.status) ? 'vx-bar-placed' : DROPPED_STATUSES.includes(stage.status) ? 'vx-bar-dropped' : ''}

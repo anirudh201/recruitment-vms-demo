@@ -37,6 +37,7 @@ ROLE_PERMISSION_CODES = {
         "clients.view",
         "vendors.view",
         "candidates.view",
+        "candidates.submit",        # a TAS submits candidates to their clients' positions
         "candidates.review",
         "candidates.status.update",
         "feedback.manage",

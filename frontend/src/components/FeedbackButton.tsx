@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { LoadingNote, Spinner } from './Loading'
 import { getMyFeedback, sendFeedback, type FeedbackItem, type FeedbackKind } from '../api/client'
 import { formatDateTime } from '../dashboardStats'
@@ -62,7 +63,7 @@ function FeedbackDialog({ token, pageLabel, onClose }: { token: string; pageLabe
     }
   }
 
-  return (
+  return createPortal(
     <div className="job-modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <section className="job-details-modal fb-modal" role="dialog" aria-modal="true" aria-labelledby="fb-title">
         <div className="cd-modal-head">
@@ -128,7 +129,8 @@ function FeedbackDialog({ token, pageLabel, onClose }: { token: string; pageLabe
           </div>
         )}
       </section>
-    </div>
+    </div>,
+    document.body,
   )
 }
 

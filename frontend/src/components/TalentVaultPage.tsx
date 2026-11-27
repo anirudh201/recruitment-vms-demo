@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { SkeletonCards, Spinner } from './Loading'
 import {
   addTalentProfile,
+  deleteCandidateData,
   bulkUploadTalent,
   fetchTalentResume,
   getTalentSummary,
@@ -17,6 +19,7 @@ import {
 } from '../api/client'
 import { initials } from '../profileUtils'
 import ResumePreview from './ResumePreview'
+import { showBlob } from '../showBlob'
 
 // TalentVault: DM&I's own resume bank (like a job portal's resume search, for our own database).
 
@@ -71,7 +74,7 @@ const Icon = {
   phone: <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5.6 2.5 8 5a1.5 1.5 0 0 1 0 2L6.9 8.2a10 10 0 0 0 4.9 4.9L13 12a1.5 1.5 0 0 1 2 0l2.5 2.4a1.5 1.5 0 0 1 0 2.1l-1.2 1.2c-.8.8-2 1-3 .6A16 16 0 0 1 1.7 6.7c-.4-1 0-2.2.6-3l1.2-1.2a1.5 1.5 0 0 1 2.1 0Z" fill="currentColor" /></svg>,
 }
 
-export default function TalentVaultPage({ token, canAdd }: { token: string; canAdd: boolean }) {
+export default function TalentVaultPage({ token, canAdd, canDelete = false }: { token: string; canAdd: boolean; canDelete?: boolean }) {
   const [draft, setDraft] = useState<Filters>(EMPTY_FILTERS)
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS)
   const [page, setPage] = useState(1)
@@ -120,23 +123,26 @@ export default function TalentVaultPage({ token, canAdd }: { token: string; canA
     setDraft((current) => ({ ...current, [key]: target.type === 'checkbox' ? target.checked : target.value }))
   }
 
+  // DPDP Act: erase a candidate on their request (Super Admin only)
+  async function eraseCandidate(card: TalentCard) {
+    if (!window.confirm(`Delete ALL data of ${card.full_name}: profile, resumes, every job submission, history and interviews? `
+      + 'If they joined, their billing row goes too. This cannot be undone.')) return
+    setError(null)
+    try {
+      await deleteCandidateData(token, card.id)
+      setNotice(`${card.full_name}'s data has been deleted.`)
+      load()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to delete this candidate.')
+    }
+  }
+
   async function openResume(card: TalentCard) {
     if (!card.cv_kind || !card.cv_id) return
     const isPdf = (card.cv_name ?? '').toLowerCase().endsWith('.pdf')
     const tab = isPdf ? window.open('', '_blank') : null
     try {
-      const blob = await fetchTalentResume(token, card)
-      const url = URL.createObjectURL(blob)
-      if (tab) tab.location.href = url
-      else {
-        const link = document.createElement('a')
-        link.href = url
-        link.download = card.cv_name ?? 'resume'
-        document.body.appendChild(link)
-        link.click()
-        link.remove()
-      }
-      setTimeout(() => URL.revokeObjectURL(url), 60_000)
+      showBlob(await fetchTalentResume(token, card), card.cv_name ?? 'resume', tab)
     } catch (err) {
       tab?.close()
       setError(err instanceof Error ? err.message : 'Unable to open the resume.')
@@ -330,6 +336,7 @@ export default function TalentVaultPage({ token, canAdd }: { token: string; canA
                 <span>{card.source}{card.added_by ? ` by ${card.added_by}` : ''}</span>
                 <span>Added {formatDate(card.created_at)}</span>
                 <span>Updated {ago(card.updated_at ?? card.created_at)}</span>
+                {canDelete && <button type="button" className="tv-link tv-erase" onClick={() => void eraseCandidate(card)}>Delete data</button>}
               </footer>
             </li>
           ))}
@@ -344,7 +351,7 @@ export default function TalentVaultPage({ token, canAdd }: { token: string; canA
         )}
       </section>
 
-      {viewingCv && viewingCv.cv_kind && (
+      {viewingCv && viewingCv.cv_kind && createPortal(
         <div className="job-modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setViewingCv(null)}>
           <section className="job-details-modal tv-modal tv-cv-modal" role="dialog" aria-modal="true" aria-labelledby="tv-cv-title">
             <div className="cd-modal-head">
@@ -357,7 +364,8 @@ export default function TalentVaultPage({ token, canAdd }: { token: string; canA
               <button type="button" onClick={() => setViewingCv(null)}>Close</button>
             </div>
           </section>
-        </div>
+        </div>,
+        document.body,
       )}
       {modal === 'add' && (
         <AddResumeModal token={token} onClose={() => setModal(null)} onSaved={(message) => { setModal(null); setNotice(message); load() }} />
@@ -384,6 +392,7 @@ function AddResumeModal({ token, onClose, onSaved }: { token: string; onClose: (
   const [reading, setReading] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [consent, setConsent] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
 
   const set = (key: keyof AddForm) => (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setForm((f) => ({ ...f, [key]: event.target.value }))
@@ -432,7 +441,7 @@ function AddResumeModal({ token, onClose, onSaved }: { token: string; onClose: (
         full_name: form.full_name.trim(), email: form.email.trim(), phone: text(form.phone), pan_number: pan || null,
         total_experience: total, relevant_experience: relevant, current_employer: text(form.current_employer),
         current_location: text(form.current_location), highest_qualification: text(form.highest_qualification),
-        primary_skills: text(form.primary_skills),
+        primary_skills: text(form.primary_skills), consent,
       })
       let message = `${card.full_name} was added to TalentVault.`
       if (file) {
@@ -450,7 +459,7 @@ function AddResumeModal({ token, onClose, onSaved }: { token: string; onClose: (
     }
   }
 
-  return (
+  return createPortal(
     <div className="job-modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <section className="job-details-modal tv-modal" role="dialog" aria-modal="true" aria-labelledby="tv-add-title">
         <div className="cd-modal-head">
@@ -478,6 +487,10 @@ function AddResumeModal({ token, onClose, onSaved }: { token: string; onClose: (
             <label className="cd-field cd-field-wide"><span>Highest qualification</span><input value={form.highest_qualification} onChange={set('highest_qualification')} maxLength={300} /></label>
             <label className="cd-field cd-field-wide"><span>Key skills</span><textarea rows={2} value={form.primary_skills} onChange={set('primary_skills')} placeholder="e.g. Oracle PLM, SQL, Python" /></label>
           </div>
+          <label className="cd-consent">
+            <input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
+            <span>The candidate has agreed that their details and resume may be stored and shared with clients.</span>
+          </label>
           {error && <p className="error-message" role="alert">{error}</p>}
           <div className="cd-modal-actions">
             <button type="button" className="tv-secondary" onClick={onClose}>Cancel</button>
@@ -485,7 +498,8 @@ function AddResumeModal({ token, onClose, onSaved }: { token: string; onClose: (
           </div>
         </form>
       </section>
-    </div>
+    </div>,
+    document.body,
   )
 }
 
@@ -510,7 +524,7 @@ function BulkUploadModal({ token, onClose, onDone }: { token: string; onClose: (
     }
   }
 
-  return (
+  return createPortal(
     <div className="job-modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <section className="job-details-modal tv-modal" role="dialog" aria-modal="true" aria-labelledby="tv-bulk-title">
         <div className="cd-modal-head">
@@ -544,6 +558,7 @@ function BulkUploadModal({ token, onClose, onDone }: { token: string; onClose: (
           </>
         )}
       </section>
-    </div>
+    </div>,
+    document.body,
   )
 }

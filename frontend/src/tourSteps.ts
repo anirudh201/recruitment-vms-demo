@@ -2,7 +2,7 @@
 // Each step highlights one part of a page.
 // Edit the wording here; "target" is a CSS selector for the part to highlight.
 
-export type TourPage = 'dashboard' | 'jobs' | 'candidates' | 'talent' | 'vendors' | 'clients' | 'users' | 'feedback' | 'reports' | 'profile'
+export type TourPage = 'dashboard' | 'jobs' | 'candidates' | 'talent' | 'vendors' | 'clients' | 'users' | 'feedback' | 'reports' | 'profile' | 'billing'
 
 export type TourStep = { page: TourPage; section: string; target: string; title: string; body: string }
 
@@ -13,6 +13,8 @@ export const TOUR_STEPS: TourStep[] = [
     body: 'Your jobs, how many are active or closed, and how many candidates were submitted, with the change for the selected period. Click "Candidate Submitted" to jump to the candidates.' },
   { page: 'dashboard', section: 'Dashboard', target: '[aria-label="Candidate pipeline"]', title: 'Candidate pipeline',
     body: 'How many candidates are still in process, placed (Selected, Offer Accepted or Joined) or dropped.' },
+  { page: 'dashboard', section: 'Dashboard', target: '[data-tour="company-card"]', title: 'DM&I Family',
+    body: 'How many people follow DM&I Technologies on LinkedIn, read automatically from the LinkedIn page every few hours, with the growth since the last change. Click the number or “View on LinkedIn” to open the page, or the website link.' },
   { page: 'dashboard', section: 'Dashboard', target: '[aria-label="Period for submissions"]', title: 'Choose the period',
     body: 'Switch between This Year, This Month and This Week. The statistics, TAS ranking and revenue all follow this choice.' },
   { page: 'dashboard', section: 'Dashboard', target: '[aria-label="Top active jobs"]', title: 'Top 5 active jobs',
@@ -38,7 +40,7 @@ export const TOUR_STEPS: TourStep[] = [
   { page: 'candidates', section: 'Candidates', target: '.cd-filters', title: 'Filter candidates',
     body: 'Narrow the list by job, client, partner or status, or search by name.' },
   { page: 'candidates', section: 'Candidates', target: 'main .cd-table', title: 'Work on a candidate',
-    body: 'Click View to open a candidate: move them through the stages (Screening, Shortlisted, Sent to Client and so on), download their resume, enter the annual CTC offered, and see the full history.' },
+    body: 'Click View to open a candidate. After sending a profile to the client, use Client feedback: In process while you wait, On hold if the client pauses it, Duplicate if the client already had the profile, and Mark as closure when the client says yes. Only the TAS who owns the job (or the Super Admin) can change a candidate. You can also download the resume, enter the annual CTC offered and see the full history.' },
 
   { page: 'talent', section: 'TalentVault', target: '.tv-search', title: 'Search the resume bank',
     body: 'TalentVault is DM&I’s own resume database. Search by skills, company or any word inside a resume (separate keywords with commas), and narrow by location, experience, employer and qualification.' },
@@ -48,14 +50,14 @@ export const TOUR_STEPS: TourStep[] = [
     body: 'Show 20, 40 or 80 profiles a page. Each card shows experience, location, education and key skills, with matches highlighted. View phone number reveals the number; CV opens the resume.' },
 
   { page: 'vendors', section: 'Vendors', target: '[data-tour="add-vendor"]', title: 'Channel partners',
-    body: 'Register the staffing partners who send you candidates. Give them a login on the Users page so they can submit.' },
+    body: 'Register the staffing partners who send you candidates, with their contract type and start date (and end date for a fixed term). New partners apply through the Empanelment form link next to this button, which is also on the Partner sign-in tab. Give them a login on the Users page so they can submit.' },
   { page: 'vendors', section: 'Vendors', target: 'main .jobs-table', title: 'Partner list',
-    body: 'Use Requirements to assign jobs to a partner, Candidates to see what they submitted, and Deactivate to pause a partner (their login stops working).' },
+    body: 'The Contract column warns when a partner’s contract is ending or has expired. Edit updates the partner and its contract, Requirements assigns jobs, Candidates shows what they submitted, and Deactivate pauses a partner (their login stops working).' },
 
   { page: 'clients', section: 'Clients', target: '[data-tour="add-client"]', title: 'Add a client',
-    body: 'Register a new client company with its SPOC contacts. You can then add job requirements for it.' },
+    body: 'Upload the signed client agreement first: the company name, address, GSTIN, contract dates, fee %, payment terms and contacts are read from it and filled in for you (marked in blue, so check them). The contract start date is required; a fixed-term contract also needs an end date. Add the SPOC, Finance and Manager contacts so billing knows whom to reach.' },
   { page: 'clients', section: 'Clients', target: 'main .jobs-table', title: 'Clients',
-    body: 'Each client company with its SPOC contacts and positions. View JDs shows all their positions with CTC, Add Job Requirement creates one, and Edit or Deactivate manage the client. Edit Client also sets the client’s Fee % used for revenue.' },
+    body: 'Each client with its contract (warning when it is ending within 30 days or has expired), the signed agreement, contacts (SPOC, Finance, Managers) and positions. View JDs shows their positions, Edit Client updates the contract, fee % and billing details or replaces the agreement.' },
 
   { page: 'users', section: 'Users', target: '[data-tour="add-user"]', title: 'Add logins',
     body: 'Create logins for Talent Acquisition Specialists (TAS), partners and clients. Choose the role (and company for partners and clients); the temporary password is shown once, so copy it.' },
@@ -71,6 +73,13 @@ export const TOUR_STEPS: TourStep[] = [
     body: 'Pick a period, a client or search. Up to 100 rows show per page, with page controls below the table.' },
   { page: 'reports', section: 'Reports', target: '.rp-download', title: 'Download Excel',
     body: 'Downloads every row that matches your filters (all pages), ready to sort, filter and share.' },
+
+  { page: 'billing', section: 'Billing', target: '[data-tour="billing-tiles"]', title: 'What is left to bill',
+    body: 'Every candidate who has joined, split into To bill, Invoiced (awaiting payment) and Paid, with the amounts. Click a box to show only those candidates.' },
+  { page: 'billing', section: 'Billing', target: '[data-tour="billing-filters"]', title: 'Find a candidate or client',
+    body: 'Search by candidate, client, job, invoice number or TAS, or pick one client.' },
+  { page: 'billing', section: 'Billing', target: '[data-tour="billing-list"]', title: 'Bill and get paid',
+    body: 'Each card shows the joining date, CTC, fee % and amount. Mark invoiced (with the invoice number), then Mark paid when the money arrives; overdue invoices are flagged using the client’s payment terms. The client’s Finance, SPOC and Manager contacts are on the right, with one-click e-mail and call.' },
 
   { page: 'profile', section: 'Your profile', target: '.pf-hero', title: 'Your profile',
     body: 'Your name, role and company as others see them.' },

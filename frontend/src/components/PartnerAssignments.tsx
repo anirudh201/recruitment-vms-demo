@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Spinner } from './Loading'
 import {
   assignVendorToJob,
@@ -110,7 +111,7 @@ export function JobPartnersModal({
     if (failures.length) setError(`Some changes were not saved. ${failures.join(' · ')}`)
   }
 
-  return (
+  return createPortal(
     <div className="job-modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <section className="job-details-modal pa-modal" role="dialog" aria-modal="true" aria-labelledby="pa-job-title">
         <div className="cd-modal-head">
@@ -175,7 +176,8 @@ export function JobPartnersModal({
           </button>
         </div>
       </section>
-    </div>
+    </div>,
+    document.body,
   )
 }
 
@@ -234,7 +236,7 @@ export function PartnerRequirementsModal({
     }
   }
 
-  return (
+  return createPortal(
     <div className="job-modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <section className="job-details-modal pa-modal" role="dialog" aria-modal="true" aria-labelledby="pa-vendor-title">
         <div className="cd-modal-head">
@@ -304,6 +306,7 @@ export function PartnerRequirementsModal({
           <button type="button" onClick={onClose}>Done</button>
         </div>
       </section>
-    </div>
+    </div>,
+    document.body,
   )
 }

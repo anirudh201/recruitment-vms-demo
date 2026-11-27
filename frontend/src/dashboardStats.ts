@@ -9,10 +9,21 @@ export const PERIOD_LABELS: Record<Period, string> = {
 }
 
 // Submission statuses grouped the way a recruiter reads the pipeline.
-export const IN_PROCESS_STATUSES = ['Submitted', 'Screening', 'Shortlisted', 'Sent to Client', 'Interview Scheduled']
+// "On Hold": the client paused it (still in process). "Duplicate": the client already had the profile.
+export const IN_PROCESS_STATUSES = ['Submitted', 'Screening', 'Shortlisted', 'Sent to Client', 'On Hold', 'Interview Scheduled']
 export const PLACED_STATUSES = ['Selected', 'Offer Accepted', 'Joined']
-export const DROPPED_STATUSES = ['Rejected', 'Withdrawn', 'Offer Declined']
+export const DROPPED_STATUSES = ['Rejected', 'Duplicate', 'Withdrawn', 'Offer Declined']
 export const STAGE_ORDER = [...IN_PROCESS_STATUSES, ...PLACED_STATUSES, ...DROPPED_STATUSES]
+
+// How the team reads each status: after sending to the client the TAS waits for feedback (in process),
+// and the client's "yes" (Selected) is the TAS's closure.
+const STATUS_LABELS: Record<string, string> = {
+  'Sent to Client': 'In process (with client)',
+  'On Hold': 'On hold',
+  Duplicate: 'Duplicate',
+  Selected: 'Closure (client selected)',
+}
+export const statusLabel = (status: string): string => STATUS_LABELS[status] ?? status
 
 export type Bucket = { label: string; start: Date; end: Date }
 export type PeriodRange = { start: Date; end: Date; buckets: Bucket[] }
@@ -35,6 +46,9 @@ export type DashboardStats = {
 // The API returns UTC timestamps. If a value arrives without a zone, treat it as UTC too.
 export function parseApiDate(value?: string | null): Date | null {
   if (!value) return null
+  // a plain date (e.g. a joining date) is a calendar day, not an instant
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+  if (day) return new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3]))
   const hasZone = /(Z|[+-]\d{2}:?\d{2})$/i.test(value)
   const date = new Date(hasZone ? value : `${value}Z`)
   return Number.isNaN(date.getTime()) ? null : date

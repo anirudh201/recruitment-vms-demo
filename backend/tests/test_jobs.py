@@ -1,9 +1,12 @@
+CONTRACT = {"contract_type": "FULL_TIME", "contract_start": "2026-04-01"}
+
+
 
 def create_client(api_client, headers, company_name="Test Client"):
     response = api_client.post(
         "/clients/",
         headers=headers,
-        json={"company_name": company_name},
+        json={"company_name": company_name, **CONTRACT},
     )
     assert response.status_code == 201, response.text
     return response.json()

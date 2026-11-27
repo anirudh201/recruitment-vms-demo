@@ -1,11 +1,11 @@
 """Candidate profile and job-submission API endpoints."""
 import re
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Literal
 
 from fastapi import HTTPException
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, BackgroundTasks, Depends, status
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -21,6 +21,8 @@ from app.models import (
     JobVendorAssignment,
     User,
 )
+from app import notify
+from app.audit import record
 from app.partner_access import clients_see_candidate_contacts, clients_see_candidate_pan, hide_clients_from, is_client_user, is_partner_user
 
 router = APIRouter(prefix="/candidates", tags=["Candidates"])
@@ -53,6 +55,9 @@ class CandidateDetails(BaseModel):
     highest_qualification: str | None = Field(default=None, max_length=300)
     primary_skills: str | None = None
     resume_filename: str | None = Field(default=None, max_length=500)
+    # The candidate agreed to their data being stored and shared with clients (DPDP Act).
+    # Needed once per candidate; later submissions of the same person may leave it unticked.
+    consent: bool = False
 
     @field_validator("pan_number")
     @classmethod
@@ -66,9 +71,11 @@ class SubmissionCreate(CandidateDetails):
 
 
 class StatusUpdate(BaseModel):
+    # "On Hold": the client paused it (still in process). "Duplicate": the client already had this
+    # profile (dropped). "Selected" after Sent to Client is a closure.
     status: Literal[
-        "Submitted", "Screening", "Shortlisted", "Sent to Client", "Interview Scheduled",
-        "Selected", "Offer Accepted", "Joined", "Rejected", "Withdrawn",
+        "Submitted", "Screening", "Shortlisted", "Sent to Client", "On Hold", "Interview Scheduled",
+        "Selected", "Offer Accepted", "Joined", "Rejected", "Duplicate", "Withdrawn",
         "Offer Declined"
     ]
     note: str | None = None
@@ -132,11 +139,28 @@ class SubmissionResponse(BaseModel):
     resume_file_name: str | None = None
     # Annual CTC offered, in rupees (used for revenue)
     offered_ctc: int | None = None
+    expected_joining_date: date | None = None
+    joining_date: date | None = None
+    # The TAS who owns the job: only they (or the Super Admin) may change this submission's status
+    job_recruiter_id: int | None = None
     # Who submitted it: their login, and whether they are the internal team or a partner
     submitted_by_name: str | None = None
     submitted_by_email: str | None = None
     submitted_by_type: str | None = None   # "Team" or "Partner"
     submitted_by_role: str | None = None   # e.g. "Talent Acquisition Specialist (TAS)", "Super Admin", or the partner company
+
+
+def _org_submission(db: Session, current_user, submission_id: int, *filters) -> CandidateSubmission | None:
+    """The submission with this id in the user's organization (and matching `filters`), if any."""
+    return db.scalar(
+        select(CandidateSubmission)
+        .options(*_submission_options())
+        .where(
+            CandidateSubmission.id == submission_id,
+            CandidateSubmission.organization_id == current_user.organization_id,
+            *filters,
+        )
+    )
 
 
 # Load everything _submission_response reads in one go (avoids a query per row).
@@ -157,7 +181,7 @@ def _submission_response(
     if not for_client:
         return response
     # Client logins: never the supplying partner or internal notes; contact details only if allowed.
-    hidden = {"vendor_id": None, "vendor_name": None, "notes": None, "submitted_by_name": None,
+    hidden = {"vendor_id": None, "vendor_name": None, "notes": None, "submitted_by_name": None, "job_recruiter_id": None,
               "submitted_by_email": None, "submitted_by_type": None, "submitted_by_role": None}
     if not clients_see_candidate_contacts():
         hidden.update({"candidate_email": None, "phone": None, "resume_filename": None, "resume_file_name": None})
@@ -192,6 +216,7 @@ def _full_submission_response(item: CandidateSubmission, hide_client: bool = Fal
         candidate_email=item.candidate.email,
         job_id=item.job_id,
         job_title=item.job.title,
+        job_recruiter_id=item.job.recruiter_id,
         vendor_id=item.vendor_id,
         status=item.status,
         notes=item.notes,
@@ -211,6 +236,8 @@ def _full_submission_response(item: CandidateSubmission, hide_client: bool = Fal
         resume_filename=item.candidate.resume_filename,
         resume_file_name=item.resume_file_name,
         offered_ctc=item.offered_ctc,
+        expected_joining_date=item.expected_joining_date,
+        joining_date=item.joining_date,
     )
 
 
@@ -232,6 +259,7 @@ def _is_super_admin(user) -> bool:
 )
 def submit_candidate(
     payload: SubmissionCreate,
+    background: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
     _permission=Depends(require_permission("candidates.submit")),
@@ -308,6 +336,11 @@ def submit_candidate(
                     detail="Could not create the candidate due to a data conflict.",
                 )
 
+    if candidate.consent_at is None:
+        if not payload.consent:
+            raise HTTPException(status_code=422, detail="Confirm that the candidate agreed to share their details (consent).")
+        candidate.consent_at = datetime.now(timezone.utc)
+
     if payload.pan_number:
         # The same PAN under a different email is the same person: don't let them be sent twice for one job.
         same_pan = db.scalar(
@@ -369,6 +402,7 @@ def submit_candidate(
                 note=payload.notes,
             )
         )
+        record(db, current_user, "candidate.submit", f"Submitted {candidate.full_name} to '{job.title}'")
 
         db.commit()
 
@@ -395,6 +429,11 @@ def submit_candidate(
     db.refresh(submission)
     submission.candidate = candidate
     submission.job = job
+    if job.recruiter is not None and job.recruiter_id != current_user.id:
+        partner = is_partner_user(current_user) and current_user.vendor is not None
+        who = current_user.vendor.name if partner else (current_user.full_name or current_user.email)
+        notify.queue(background, [job.recruiter.email], f"New candidate for {job.title}",
+                     f"{who} submitted {candidate.full_name} for {job.title}.")
 
     return _submission_response(submission, hide_clients_from(current_user))
 
@@ -477,24 +516,23 @@ def list_submissions(
 def update_submission_status(
     submission_id: int,
     payload: StatusUpdate,
+    background: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
     _permission=Depends(require_permission("candidates.status.update")),
 ):
-    item = db.scalar(
-        select(CandidateSubmission)
-        .options(*_submission_options())
-        .where(
-            CandidateSubmission.id == submission_id,
-            CandidateSubmission.organization_id == current_user.organization_id,
-        )
-    )
+    item = _org_submission(db, current_user, submission_id)
     if item is None:
         raise HTTPException(status_code=404, detail="Candidate submission not found")
 
     vendor_id = getattr(current_user, "vendor_id", None)
     if vendor_id is not None and not _is_super_admin(current_user):
         raise HTTPException(status_code=403, detail="Vendors cannot change submission status")
+    if not _is_super_admin(current_user) and item.job.recruiter_id != current_user.id:
+        raise HTTPException(
+            status_code=403,
+            detail="Only the TAS who owns this job (or the Super Admin) can update this candidate.",
+        )
 
     if payload.status == "Sent to Client" and item.job.client_id is None:
         raise HTTPException(
@@ -505,6 +543,8 @@ def update_submission_status(
     old_status = item.status
     item.status = payload.status
     item.updated_at = datetime.utcnow()
+    if payload.status == "Joined" and item.joining_date is None:
+        item.joining_date = date.today()
     db.add(
         CandidateStatusHistory(
             submission_id=item.id,
@@ -514,8 +554,15 @@ def update_submission_status(
             note=payload.note,
         )
     )
+    record(db, current_user, "candidate.status",
+           f"{item.candidate.full_name} ({item.job.title}): {old_status} → {payload.status}"
+           + (f". Note: {payload.note}" if payload.note else ""))
     db.commit()
     db.refresh(item)
+    if payload.status == "Sent to Client" and old_status != "Sent to Client":
+        notify.queue(background, notify.client_logins(db, item.job.client_id), f"New candidate for {item.job.title}",
+                     f"{item.candidate.full_name} has been sent to you for {item.job.title}. "
+                     "Please review the profile in the VMS.")
     return _submission_response(item, hide_clients_from(current_user))
 
 
@@ -526,12 +573,7 @@ def get_submission_history(
     current_user=Depends(get_current_user),
     _permission=Depends(require_permission("candidates.view")),
 ):
-    item = db.scalar(
-        select(CandidateSubmission).where(
-            CandidateSubmission.id == submission_id,
-            CandidateSubmission.organization_id == current_user.organization_id,
-        )
-    )
+    item = _org_submission(db, current_user, submission_id)
     if item is None:
         raise HTTPException(status_code=404, detail="Candidate submission not found")
 
@@ -592,6 +634,7 @@ def get_submission_history(
 # What a client may decide, depending on where the candidate is now.
 CLIENT_DECISIONS = {
     "Sent to Client": {"Interview Scheduled", "Selected", "Rejected"},
+    "On Hold": {"Interview Scheduled", "Selected", "Rejected"},
     "Interview Scheduled": {"Selected", "Rejected"},
 }
 
@@ -605,6 +648,7 @@ class ClientDecision(BaseModel):
 def record_client_decision(
     submission_id: int,
     payload: ClientDecision,
+    background: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user=Depends(require_permission("candidates.client_review")),
 ):
@@ -612,15 +656,7 @@ def record_client_decision(
     if not is_client_user(current_user) or current_user.client_id is None:
         raise HTTPException(status_code=403, detail="Only client accounts can record a client decision")
 
-    item = db.scalar(
-        select(CandidateSubmission)
-        .options(*_submission_options())
-        .where(
-            CandidateSubmission.id == submission_id,
-            CandidateSubmission.organization_id == current_user.organization_id,
-            CandidateSubmission.id.in_(_sent_to_client_ids()),
-        )
-    )
+    item = _org_submission(db, current_user, submission_id, CandidateSubmission.id.in_(_sent_to_client_ids()))
     if item is None or item.job.client_id != current_user.client_id:
         raise HTTPException(status_code=404, detail="Candidate submission not found")
 
@@ -642,8 +678,17 @@ def record_client_decision(
             note=payload.note,
         )
     )
+    record(db, current_user, "candidate.client_decision",
+           f"Client decision on {item.candidate.full_name} ({item.job.title}): {old_status} → {payload.decision}"
+           + (f". Note: {payload.note}" if payload.note else ""))
     db.commit()
     db.refresh(item)
+    if item.job.recruiter is not None:
+        company = current_user.client.company_name if current_user.client else "The client"
+        notify.queue(background, [item.job.recruiter.email],
+                     f"Client feedback: {item.candidate.full_name} - {payload.decision}",
+                     f"{company} marked {item.candidate.full_name} ({item.job.title}) as '{payload.decision}'."
+                     + (f"\n\nTheir note: {payload.note}" if payload.note else ""))
     return _submission_response(item, for_client=True)
 
 
@@ -704,14 +749,7 @@ async def parse_resume_upload(
 
 
 def _submission_for_resume(db: Session, submission_id: int, current_user) -> CandidateSubmission:
-    item = db.scalar(
-        select(CandidateSubmission)
-        .options(*_submission_options())
-        .where(
-            CandidateSubmission.id == submission_id,
-            CandidateSubmission.organization_id == current_user.organization_id,
-        )
-    )
+    item = _org_submission(db, current_user, submission_id)
     if item is None:
         raise HTTPException(status_code=404, detail="Candidate submission not found")
     vendor_id = getattr(current_user, "vendor_id", None)
@@ -765,15 +803,7 @@ def download_submission_resume(
     """Staff: any submission. Partners: their own. Clients: only candidates sent to them,
     and only when clients may see candidate contact details (a resume contains them)."""
     if is_client_user(current_user):
-        item = db.scalar(
-            select(CandidateSubmission)
-            .options(*_submission_options())
-            .where(
-                CandidateSubmission.id == submission_id,
-                CandidateSubmission.organization_id == current_user.organization_id,
-                CandidateSubmission.id.in_(_sent_to_client_ids()),
-            )
-        )
+        item = _org_submission(db, current_user, submission_id, CandidateSubmission.id.in_(_sent_to_client_ids()))
         if item is None or item.job.client_id != current_user.client_id or not item.job.is_active:
             raise HTTPException(status_code=404, detail="Candidate submission not found")
         if not clients_see_candidate_contacts():
@@ -803,14 +833,69 @@ def set_offered_ctc(
     """Record the annual CTC offered to a candidate (your team only). Used to calculate revenue."""
     if is_partner_user(current_user) or is_client_user(current_user):
         raise HTTPException(status_code=403, detail="You do not have permission to perform this action")
-    item = db.scalar(
-        select(CandidateSubmission)
-        .options(*_submission_options())
-        .where(CandidateSubmission.id == submission_id, CandidateSubmission.organization_id == current_user.organization_id)
-    )
+    item = _org_submission(db, current_user, submission_id)
     if item is None:
         raise HTTPException(status_code=404, detail="Candidate submission not found")
+    if (payload.offered_ctc or None) != item.offered_ctc:
+        record(db, current_user, "candidate.offer", f"Offered CTC for {item.candidate.full_name} ({item.job.title}): "
+               f"{item.offered_ctc or '-'} → {payload.offered_ctc or '-'}")
     item.offered_ctc = payload.offered_ctc or None
     db.commit()
     db.refresh(item)
     return _submission_response(item, hide_clients_from(current_user))
+
+
+class JoiningUpdate(BaseModel):
+    expected_joining_date: date | None = None
+    joining_date: date | None = None
+
+
+@router.patch("/submissions/{submission_id}/joining", response_model=SubmissionResponse)
+def set_joining_dates(
+    submission_id: int,
+    payload: JoiningUpdate,
+    db: Session = Depends(get_db),
+    current_user=Depends(require_permission("candidates.status.update")),
+):
+    """Record the expected and actual joining dates (your team only). The replacement window starts at joining."""
+    if is_partner_user(current_user) or is_client_user(current_user):
+        raise HTTPException(status_code=403, detail="You do not have permission to perform this action")
+    item = _org_submission(db, current_user, submission_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Candidate submission not found")
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        setattr(item, field, value)
+    record(db, current_user, "candidate.joining",
+           f"Joining dates for {item.candidate.full_name} ({item.job.title}): "
+           f"expected {item.expected_joining_date or '-'}, joined {item.joining_date or '-'}")
+    db.commit()
+    db.refresh(item)
+    return _submission_response(item, hide_clients_from(current_user))
+
+
+@router.delete("/{candidate_id}")
+def delete_candidate_data(
+    candidate_id: int,
+    db: Session = Depends(get_db),
+    current_user=Depends(require_permission("candidates.view")),
+):
+    """Erase a candidate and everything about them (submissions, history, interviews, resumes), e.g. on
+    their request under the DPDP Act. Super Admin only. Billing rows of a joined candidate go too."""
+    if not _is_super_admin(current_user):
+        raise HTTPException(status_code=403, detail="Only the Super Admin can delete candidate data.")
+    candidate = db.scalar(
+        select(Candidate).options(selectinload(Candidate.submissions))
+        .where(Candidate.id == candidate_id, Candidate.organization_id == current_user.organization_id)
+    )
+    if candidate is None:
+        raise HTTPException(status_code=404, detail="Candidate not found")
+    files = [item.resume_file_path for item in candidate.submissions] + [candidate.profile_resume_path]
+    count = len(candidate.submissions)
+    db.delete(candidate)
+    # The log keeps only the id: the point is that the personal data is gone.
+    record(db, current_user, "candidate.delete", f"Deleted all data of candidate #{candidate_id} ({count} submission(s))")
+    db.commit()
+    for key in files:
+        if key:
+            file_storage.discard_old(db, RESUME_UPLOAD_DIR, key)
+    return {"message": "The candidate's data has been deleted."}

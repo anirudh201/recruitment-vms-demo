@@ -34,8 +34,8 @@ from app.partner_access import is_client_user, is_partner_user
 router = APIRouter(prefix="/reports", tags=["Reports"])
 
 PAGE_SIZE_MAX = 100
-IN_PROCESS = {"Submitted", "Screening", "Shortlisted", "Sent to Client", "Interview Scheduled"}
-SHORTLISTED_OR_LATER = {"Shortlisted", "Sent to Client", "Interview Scheduled", "Selected", "Offer Accepted", "Joined"}
+IN_PROCESS = {"Submitted", "Screening", "Shortlisted", "Sent to Client", "On Hold", "Interview Scheduled"}
+SHORTLISTED_OR_LATER = {"Shortlisted", "Sent to Client", "On Hold", "Interview Scheduled", "Selected", "Offer Accepted", "Joined"}
 
 
 @dataclass

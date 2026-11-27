@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { Client, Job } from '../api/client'
 import { experienceRange, offeredCtc } from '../positionFormat'
 
@@ -34,7 +35,7 @@ export default function ClientPositionsModal({
     .filter((job) => status === 'ALL' || job.status?.toLowerCase() === status)
     .filter((job) => !query || [job.title, String(job.id), job.qualification, job.location].some((value) => String(value ?? '').toLowerCase().includes(query)))
 
-  return (
+  return createPortal(
     <div className="job-modal-backdrop client-jd-list-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <section className="job-details-modal client-jd-list-modal cpm-modal" role="dialog" aria-modal="true" aria-labelledby="client-jd-list-title">
         <div className="job-details-heading">
@@ -102,6 +103,7 @@ export default function ClientPositionsModal({
           <button type="button" className="client-jd-secondary-button" onClick={onClose}>Close</button>
         </div>
       </section>
-    </div>
+    </div>,
+    document.body,
   )
 }

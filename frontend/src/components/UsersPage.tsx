@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { Skeleton, SkeletonTable, Spinner } from './Loading'
 import { formatDateTime } from '../dashboardStats'
 import { initials } from '../profileUtils'
 import {
+  adminResetPassword,
   createUser,
   listRoles,
   listUsers,
@@ -30,7 +32,7 @@ function generatePassword(): string {
   return Array.from(values, (value) => chars[value % chars.length]).join('')
 }
 
-type Created = { email: string; password: string; role: string }
+type Created = { email: string; password: string; role: string; reset?: boolean }
 
 function UserProfileDrawer({
   token,
@@ -84,7 +86,7 @@ function UserProfileDrawer({
   }
 
   const company = user.vendor_name ?? user.client_name
-  return (
+  return createPortal(
     <div className="cd-drawer-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <aside className="cd-drawer" role="dialog" aria-modal="true" aria-labelledby="us-profile-title">
         <div className="cd-drawer-head">
@@ -128,7 +130,8 @@ function UserProfileDrawer({
           </form>
         </section>
       </aside>
-    </div>
+    </div>,
+    document.body,
   )
 }
 
@@ -236,6 +239,21 @@ export default function UsersPage({
     }
   }
 
+  async function resetPassword(user: UserAccount) {
+    if (!token || !window.confirm(`Set a new temporary password for ${user.email}? Their current password stops working.`)) return
+    const password = generatePassword()
+    setBusyUser(user.id)
+    setActionError(null)
+    try {
+      await adminResetPassword(token, user.id, password)
+      setCreated({ email: user.email, password, role: user.roles[0] ?? '', reset: true })
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to reset the password.')
+    } finally {
+      setBusyUser(null)
+    }
+  }
+
   const tabs = ['all', 'Super Admin', 'Recruiter', 'Vendor', 'Client']
 
   return (
@@ -249,11 +267,11 @@ export default function UsersPage({
       {actionError && <p className="error-message" role="alert">{actionError}</p>}
       {created && (
         <div className="us-created" role="status">
-          <strong>Login created for {created.email} ({ROLE_LABEL[created.role] ?? created.role}).</strong>
+          <strong>{created.reset ? `New temporary password set for ${created.email}.` : `Login created for ${created.email} (${ROLE_LABEL[created.role] ?? created.role}).`}</strong>
           <p>
             Temporary password: <code>{created.password}</code>
           </p>
-          <p>Share it securely (not in the same email as the username). They can set their own password with “Forgot password”.</p>
+          <p>Share it securely (not in the same email as the username). They can change it from My profile, or set their own with “Forgot password”.</p>
           <button type="button" className="cd-secondary us-dismiss" onClick={() => setCreated(null)}>Done</button>
         </div>
       )}
@@ -336,6 +354,12 @@ export default function UsersPage({
                           {busyUser === user.id ? <><Spinner />Saving…</> : user.is_active ? 'Deactivate' : 'Activate'}
                         </button>
                       )}
+                      {user.id !== me.id && user.is_active && (
+                        <button type="button" className="cd-secondary us-reset" disabled={busyUser !== null}
+                          aria-label={`Reset password for ${user.email}`} onClick={() => void resetPassword(user)}>
+                          Reset password
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -357,7 +381,7 @@ export default function UsersPage({
         />
       )}
 
-      {showForm && (
+      {showForm && createPortal(
         <div className="job-modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && setShowForm(false)}>
           <form className="job-details-modal cd-submit-modal" role="dialog" aria-modal="true" aria-labelledby="us-form-title" onSubmit={handleCreate}>
             <div className="cd-modal-head">
@@ -420,7 +444,8 @@ export default function UsersPage({
               <button type="submit" disabled={saving}>{saving ? <><Spinner />Creating…</> : 'Create login'}</button>
             </div>
           </form>
-        </div>
+        </div>,
+        document.body,
       )}
     </>
   )
