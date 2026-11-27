@@ -1,7 +1,9 @@
 import { JD_ACCEPT, canPreviewJd, jdKind } from '../jdFiles'
+import { ShareJob } from './PublicJob'
 import { LoadingNote, Spinner } from './Loading'
 import { showBlob } from '../showBlob'
 import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { fetchJobJDFile, uploadJobJDFile, type Job } from '../api/client'
 
 type SectionName =
@@ -627,7 +629,7 @@ export default function JobJDModal({
   const status = (job.status || 'draft').toLowerCase()
   const clientLabel = hideClient ? 'Client confidential' : clientName || (job.client_id ? `Client ID: ${job.client_id}` : 'Client not linked')
 
-  return (
+  return createPortal(
     <div
       className="job-modal-backdrop"
       role="presentation"
@@ -723,6 +725,7 @@ export default function JobJDModal({
             <div className="jd-sidebar-field"><span>Compensation</span><strong>{compensation}</strong></div>
             <div className="jd-sidebar-field"><span>Openings</span><strong>{job.openings}</strong></div>
             <div className="jd-sidebar-field"><span>Work Mode</span><strong>{job.work_arrangement || 'Not specified'}</strong></div>
+            {canManageJobs && token && status === 'open' && job.is_active !== false && <ShareJob token={token} jobId={job.id} />}
             <div className="jd-sidebar-actions">
               {onEdit && <button type="button" className="jd-edit-job" onClick={onEdit}>Edit job</button>}
               <button type="button" onClick={onClose}>Close</button>
@@ -730,6 +733,7 @@ export default function JobJDModal({
           </aside>
         </div>
       </section>
-    </div>
+    </div>,
+    document.body,
   )
 }

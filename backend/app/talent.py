@@ -292,6 +292,8 @@ def add_profile(
     if existing is not None:
         raise HTTPException(status_code=409, detail=f"{existing.full_name} ({email}) is already in TalentVault.")
     _check_pan_free(db, current_user.organization_id, payload.pan_number)
+    if not payload.consent:
+        raise HTTPException(status_code=422, detail="Confirm that the candidate agreed to share their details (consent).")
     candidate = Candidate(
         organization_id=current_user.organization_id,
         full_name=payload.full_name.strip(),
@@ -307,6 +309,7 @@ def add_profile(
         resume_filename=payload.resume_filename,
         source=SOURCE_UPLOAD,
         added_by_user_id=current_user.id,
+        consent_at=datetime.now(timezone.utc),
     )
     db.add(candidate)
     db.commit()

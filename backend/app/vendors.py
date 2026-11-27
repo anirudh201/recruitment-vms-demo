@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, EmailStr
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.audit import record
 from app.contracts import ContractType, check_contract
 from app.db_dependencies import get_db
 from app.dependencies import require_any_permission, require_permission
@@ -125,6 +126,7 @@ def update_vendor(
         if field == "name" and value is None:
             continue
         setattr(vendor, field, value)
+    record(db, current_user, "partner.update", f"Edited partner '{vendor.name}': {', '.join(changes)}")
     db.commit()
     db.refresh(vendor)
     return vendor

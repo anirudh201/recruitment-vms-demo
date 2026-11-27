@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { SkeletonCards } from './Loading'
 import { getRecruiterPerformance, type RecruiterPerformance } from '../api/client'
 import { formatDate } from '../dashboardStats'
@@ -32,7 +33,8 @@ function RecruiterDetail({
     ['In process', t.in_process],
   ]
 
-  return (
+  // portal: the dashboard card's backdrop-filter would otherwise trap this fixed overlay inside the card
+  return createPortal(
     <div className="job-modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <section className="job-details-modal rb-modal" role="dialog" aria-modal="true" aria-labelledby="rb-detail-title">
         <div className="cd-modal-head">
@@ -148,7 +150,8 @@ function RecruiterDetail({
           )}
         </section>
       </section>
-    </div>
+    </div>,
+    document.body,
   )
 }
 

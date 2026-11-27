@@ -30,6 +30,38 @@ services:
         value: database
       - key: DEMO_MODE             # allows the demo-data script to run
         value: "true"
+      # ---- Optional: email alerts (Gmail app password, or Brevo SMTP). Leave empty = no emails.
+      - key: SMTP_HOST             # e.g. smtp.gmail.com or smtp-relay.brevo.com
+        sync: false
+      - key: SMTP_PORT
+        value: "587"
+      - key: SMTP_USERNAME
+        sync: false
+      - key: SMTP_PASSWORD
+        sync: false
+      - key: SMTP_FROM_EMAIL
+        sync: false
+      - key: FRONTEND_URL          # the website's address, put at the end of alert emails
+        sync: false
+      - key: ALERTS_SECRET         # cron-job.org sends this to POST /alerts/daily
+        generateValue: true
+      # ---- Optional: DM&I's details printed on GST invoices
+      - key: COMPANY_NAME
+        sync: false
+      - key: COMPANY_ADDRESS
+        sync: false
+      - key: COMPANY_GSTIN
+        sync: false
+      - key: COMPANY_PAN
+        sync: false
+      - key: COMPANY_BANK_NAME
+        sync: false
+      - key: COMPANY_BANK_ACCOUNT
+        sync: false
+      - key: COMPANY_BANK_IFSC
+        sync: false
+      - key: COMPANY_BANK_BRANCH
+        sync: false
 
   # ---------- Website (React, built to static files) ----------
   - type: web

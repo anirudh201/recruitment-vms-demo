@@ -9,6 +9,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
+from app.audit import record
 from app.db_dependencies import get_db
 from app.dependencies import require_permission
 from app.models import Client, Job, JobVendorAssignment, User, Vendor
@@ -429,6 +430,7 @@ def create_job(
         **job_data,
     )
     db.add(job)
+    record(db, current_user, "job.create", f"Created job '{job.title}' ({job.status})")
     db.commit()
     db.refresh(job)
     return _job_for(current_user, job)
@@ -597,8 +599,14 @@ def update_job(
     if budget_min is not None and budget_max is not None and budget_max < budget_min:
         raise HTTPException(status_code=422, detail="Invalid budget range")
 
+    changed = {field: value for field, value in changes.items() if getattr(job, field) != value}
     for field, value in changes.items():
         setattr(job, field, value)
+    if changed:
+        details = ", ".join(
+            f"{field} → {value}" if field in ("status", "is_active", "recruiter_id", "openings", "budget_min", "budget_max")
+            else field for field, value in changed.items())
+        record(db, current_user, "job.update", f"Edited job '{job.title}' (#{job.id}): {details}")
 
     db.commit()
     db.refresh(job)

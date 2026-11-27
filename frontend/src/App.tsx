@@ -14,6 +14,9 @@ import JobsPage, { type JobFormRequest } from './components/JobsPage'
 import TalentVaultPage from './components/TalentVaultPage'
 import FeedbackButton from './components/FeedbackButton'
 import FeedbackPage from './components/FeedbackPage'
+import ActivityPage from './components/ActivityPage'
+import GlobalSearch from './components/GlobalSearch'
+import { PublicApplyPage } from './components/PublicJob'
 import LoginPage from './components/LoginPage'
 import GuidedTour from './components/GuidedTour'
 import { tourFor, type TourPage } from './tourSteps'
@@ -79,7 +82,7 @@ function forgetStoredToken() {
 
 const NO_CANDIDATE_PERMISSIONS: CandidatePermissions = { can_submit: false, can_update_status: false, is_vendor_user: false, can_see_clients: true }
 
-type Page = 'dashboard' | 'jobs' | 'clients' | 'vendors' | 'candidates' | 'talent' | 'users' | 'profile' | 'reports' | 'feedback' | 'billing'
+type Page = 'dashboard' | 'jobs' | 'clients' | 'vendors' | 'candidates' | 'talent' | 'users' | 'profile' | 'reports' | 'feedback' | 'billing' | 'activity'
  
 function App() {
   const [token, setToken] = useState<string | null>(
@@ -213,6 +216,10 @@ function App() {
     }
   }, [token, loadDashboard])
 
+
+  // Public job link (/?apply=<ref>): no sign-in needed
+  const applyRef = new URLSearchParams(window.location.search).get('apply')
+  if (applyRef) return <PublicApplyPage jobRef={applyRef} />
 
   if (!token) {
     return <LoginPage error={error} setError={setError} onSignedIn={(accessToken, remember) => { storeToken(accessToken, remember); setToken(accessToken) }} />
@@ -439,6 +446,19 @@ function App() {
               Billing
             </a>
           )}
+
+          {me?.user_type === 'super_admin' && (
+            <a
+              href="#activity"
+              className={page === 'activity' ? 'active' : ''}
+              onClick={(event) => {
+                event.preventDefault()
+                setPage('activity')
+              }}
+            >
+              Activity log
+            </a>
+          )}
         </nav>
 
         {me && (
@@ -470,6 +490,16 @@ function App() {
             <strong>DEMO</strong> Test environment with sample data, not real clients or candidates. Found a bug or have an idea? Use <strong>Feedback</strong> at the bottom right.
           </p>
         )}
+        {!partnerView && !isClient && me && (
+          <GlobalSearch
+            jobs={jobs}
+            clients={clients}
+            submissions={submissions}
+            onJob={setViewingJobJD}
+            onClient={(client) => setViewingClientJDsId(client.id)}
+            onCandidate={(name) => openCandidates({ search: name })}
+          />
+        )}
         {page === 'profile' && me ? (
           <ProfilePage key={me.id} token={token} me={me} onUpdated={setMe} />
         ) : isClient && me && page === 'dashboard' ? (
@@ -500,7 +530,9 @@ function App() {
         ) : page === 'feedback' && canManageUsers && token ? (
           <FeedbackPage token={token} onCountChange={setFeedbackNew} />
         ) : page === 'talent' && !partnerView && !isClient && token ? (
-          <TalentVaultPage token={token} canAdd={candidatePermissions.can_submit} />
+          <TalentVaultPage token={token} canAdd={candidatePermissions.can_submit} canDelete={me?.user_type === 'super_admin'} />
+        ) : page === 'activity' && me?.user_type === 'super_admin' && token ? (
+          <ActivityPage token={token} />
         ) : page === 'billing' && me?.user_type === 'super_admin' && token ? (
           <>
             <header className="page-header" id="billing">
@@ -745,6 +777,8 @@ function App() {
                 profile: 'My profile',
                 reports: 'Reports',
                 feedback: 'Feedback',
+                billing: 'Billing',
+                activity: 'Activity log',
               } as Record<Page, string>)[page]
             }
           />

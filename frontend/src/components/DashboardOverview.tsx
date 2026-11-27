@@ -5,6 +5,7 @@ import { DROPPED_STATUSES, PERIOD_LABELS, PLACED_STATUSES, computeDashboard, get
 import RecruiterBoard from './RecruiterBoard'
 import RevenueCard from './RevenueCard'
 import CompanyCard from './CompanyCard'
+import { UpcomingInterviews } from './CandidateExtras'
 
 type Props = {
   jobs: Job[]
@@ -280,6 +281,8 @@ export default function DashboardOverview({
           </button>
         ))}
       </div>
+
+      {showRecruiters && token && <UpcomingInterviews token={token} hideClients={hideClients} />}
 
       <div className={`vx-bottom-row${showRecruiters ? ' vx-bottom-3' : ''}`}>
         <section className="vx-card" aria-label="Top active jobs">

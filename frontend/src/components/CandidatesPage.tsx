@@ -1,7 +1,9 @@
 import ResumePreview from './ResumePreview'
+import { InterviewsSection, JoiningFact } from './CandidateExtras'
 import { showBlob } from '../showBlob'
 import { LoadingNote, SkeletonTable, Spinner } from './Loading'
 import { useEffect, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { formatCtc } from '../positionFormat'
 import {
   fetchSubmissionResume,
@@ -36,6 +38,8 @@ export type CandidateFilters = {
   status?: string
   // Open the submit form straight away (e.g. "Submit candidate" on a requirement).
   openSubmit?: boolean
+  // Pre-fill the search box (global search)
+  search?: string
 }
 
 type Props = {
@@ -150,6 +154,7 @@ function SubmitCandidateModal({
   const [reading, setReading] = useState(false)
   const [autoFilled, setAutoFilled] = useState<Set<keyof SubmitForm>>(new Set())
   const [resumeNote, setResumeNote] = useState<{ kind: 'ok' | 'warn' | 'error'; text: string } | null>(null)
+  const [consent, setConsent] = useState(false)
 
   const selectedJob = jobs.find((job) => String(job.id) === form.job_id)
   const set = (key: keyof SubmitForm) => (event: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
@@ -239,6 +244,7 @@ function SubmitCandidateModal({
         primary_skills: text(form.primary_skills),
         resume_filename: text(form.resume_filename),
         notes: text(form.notes),
+        consent,
       })
       let warning: string | null = null
       if (resumeFile) {
@@ -256,7 +262,7 @@ function SubmitCandidateModal({
     }
   }
 
-  return (
+  return createPortal(
     <div className="job-modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <form className="job-details-modal cd-submit-modal" role="dialog" aria-modal="true" aria-labelledby="cd-submit-title" onSubmit={handleSubmit}>
         <div className="cd-modal-head">
@@ -331,7 +337,11 @@ function SubmitCandidateModal({
               )}
               <label className="cd-field cd-field-wide"><span>Notes for the TAS</span><textarea rows={2} value={form.notes} onChange={set('notes')} /></label>
             </div>
-            <p className="cd-hint">If this email already exists, the existing candidate profile is reused. A candidate can only be submitted once per job.</p>
+            <label className="cd-consent">
+              <input type="checkbox" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
+              <span>The candidate has agreed that their details and resume may be stored and shared with the client for this and similar roles.</span>
+            </label>
+            <p className="cd-hint">If this email already exists, the existing candidate profile is reused (consent already given is kept). A candidate can only be submitted once per job.</p>
           </>
         )}
 
@@ -342,7 +352,8 @@ function SubmitCandidateModal({
           <button type="submit" disabled={saving || jobs.length === 0}>{saving ? <><Spinner />Submitting…</> : 'Submit candidate'}</button>
         </div>
       </form>
-    </div>
+    </div>,
+    document.body,
   )
 }
 
@@ -578,7 +589,7 @@ function SubmissionDrawer({
   const skills = (submission.primary_skills ?? '').split(/[,;\n]/).map((skill) => skill.trim()).filter(Boolean)
   const experience = (value?: number | null) => (value == null ? 'Not provided' : `${value} yrs`)
 
-  return (
+  return createPortal(
     <div className="cd-drawer-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <aside className="cd-drawer" role="dialog" aria-modal="true" aria-labelledby="cd-drawer-title">
         <div className="cd-drawer-head">
@@ -662,6 +673,11 @@ function SubmissionDrawer({
                 <OfferCtcFact token={token} submission={submission} canEdit={permissions.can_update_status && !permissions.is_vendor_user} onChanged={onChanged} />
               </Fact>
             )}
+            {['Selected', 'Offer Accepted', 'Joined'].includes(submission.status) && !permissions.is_vendor_user && (
+              <Fact label="Joining">
+                <JoiningFact token={token} submission={submission} canEdit={permissions.can_update_status} onChanged={onChanged} />
+              </Fact>
+            )}
             {submission.submitted_by_email && (
               <Fact label="Submitted by" wide>
                 <span className="cd-submitter">
@@ -715,6 +731,10 @@ function SubmissionDrawer({
           </section>
         )}
 
+        {!permissions.is_vendor_user && permissions.can_update_status && (
+          <InterviewsSection token={token} submission={submission} canEdit={canUpdate} onChanged={onChanged} />
+        )}
+
         <section className="cd-drawer-section">
           <h3>Status</h3>
           {canUpdate ? (
@@ -764,7 +784,8 @@ function SubmissionDrawer({
           )}
         </section>
       </aside>
-    </div>
+    </div>,
+    document.body,
   )
 }
 
@@ -786,7 +807,10 @@ export default function CandidatesPage({
   currentUserId = null,
   isSuperAdmin = false,
 }: Props) {
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useState(initialFilters?.search ?? '')
+  const [picked, setPicked] = useState<Set<number>>(new Set())
+  const [bulkStatus, setBulkStatus] = useState('')
+  const [bulkBusy, setBulkBusy] = useState(false)
   const [statusFilter, setStatusFilter] = useState(initialFilters?.status ?? 'all')
   const [clientFilter, setClientFilter] = useState(initialFilters?.clientId != null ? String(initialFilters.clientId) : 'all')
   const [vendorFilter, setVendorFilter] = useState(initialFilters?.vendorId != null ? String(initialFilters.vendorId) : 'all')
@@ -886,6 +910,36 @@ export default function CandidatesPage({
     }
   }
 
+  // Bulk status change: only rows this user may update (their own jobs, or every job for the Super Admin).
+  const canUpdateRow = (item: CandidateSubmission) =>
+    permissions.can_update_status && !permissions.is_vendor_user && (isSuperAdmin || (item.job_recruiter_id != null && item.job_recruiter_id === currentUserId))
+  const showBulk = permissions.can_update_status && !permissions.is_vendor_user
+  const togglePick = (id: number) => setPicked((current) => {
+    const next = new Set(current)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    return next
+  })
+  const pickable = visible.filter(canUpdateRow)
+  const allPicked = pickable.length > 0 && pickable.every((item) => picked.has(item.id))
+
+  async function applyBulk() {
+    if (!token || !bulkStatus || picked.size === 0) return
+    const rows = submissions.filter((item) => picked.has(item.id) && item.status !== bulkStatus)
+    if (!window.confirm(`Move ${rows.length} candidate(s) to “${statusLabel(bulkStatus)}”?`)) return
+    setBulkBusy(true)
+    setBanner(null)
+    // one request per candidate, so each keeps its own history entry and permission check
+    const results = await Promise.allSettled(rows.map((item) => updateSubmissionStatus(token, item.id, bulkStatus)))
+    const failed = results.flatMap((result, index) => (result.status === 'rejected' ? [`${rows[index].candidate_name}: ${result.reason instanceof Error ? result.reason.message : 'failed'}`] : []))
+    setBulkBusy(false)
+    setPicked(new Set())
+    await onReload().catch(() => undefined)
+    setBanner(failed.length
+      ? { kind: 'error', text: `${rows.length - failed.length} moved; ${failed.length} not changed. ${failed.join('; ')}` }
+      : { kind: 'success', text: `${rows.length} candidate(s) moved to “${statusLabel(bulkStatus)}”.` })
+  }
+
   const tiles: Array<{ key: string; label: string; value: number; filter: string }> = [
     { key: 'all', label: 'Total submissions', value: counts.all, filter: 'all' },
     { key: 'inprocess', label: 'In process', value: counts.inprocess, filter: 'group:inprocess' },
@@ -977,6 +1031,18 @@ export default function CandidatesPage({
           {filtersActive && <button type="button" className="jobs-search-clear" onClick={clearFilters}>Clear filters</button>}
         </div>
 
+        {showBulk && picked.size > 0 && (
+          <div className="cd-bulk-bar" role="region" aria-label="Bulk actions">
+            <strong>{picked.size} selected</strong>
+            <select aria-label="New status for the selected candidates" value={bulkStatus} onChange={(event) => setBulkStatus(event.target.value)}>
+              <option value="">Move to…</option>
+              {STAGE_ORDER.map((status) => <option key={status} value={status}>{statusLabel(status)}</option>)}
+            </select>
+            <button type="button" disabled={!bulkStatus || bulkBusy} onClick={() => void applyBulk()}>{bulkBusy ? <><Spinner />Updating…</> : 'Apply'}</button>
+            <button type="button" className="cd-secondary" onClick={() => setPicked(new Set())}>Clear</button>
+          </div>
+        )}
+
         {loading && submissions.length === 0 ? (
           <SkeletonTable rows={6} columns={7} label="Loading candidates…" />
         ) : !loading && submissions.length === 0 ? (
@@ -994,6 +1060,19 @@ export default function CandidatesPage({
             <table className="jobs-table cd-table">
               <thead>
                 <tr>
+                  {showBulk && (
+                    <th className="cd-pick-col">
+                      <input type="checkbox" aria-label="Select all on this page that you can update" checked={allPicked} disabled={pickable.length === 0}
+                        onChange={() => setPicked((current) => {
+                          const next = new Set(current)
+                          for (const item of pickable) {
+                            if (allPicked) next.delete(item.id)
+                            else next.add(item.id)
+                          }
+                          return next
+                        })} />
+                    </th>
+                  )}
                   <th className="sno-col">S.No</th>
                   <th>Candidate</th>
                   <th>Job</th>
@@ -1007,6 +1086,12 @@ export default function CandidatesPage({
               <tbody>
                 {visible.map((item, index) => (
                   <tr key={item.id}>
+                    {showBulk && (
+                      <td className="cd-pick-col">
+                        <input type="checkbox" aria-label={`Select ${item.candidate_name}`} checked={picked.has(item.id)} disabled={!canUpdateRow(item)}
+                          title={canUpdateRow(item) ? undefined : 'Only the TAS who owns this job can change it'} onChange={() => togglePick(item.id)} />
+                      </td>
+                    )}
                     <td className="sno-col">{(currentPage - 1) * PAGE_SIZE + index + 1}</td>
                     <td>
                       <strong>{item.candidate_name}</strong>

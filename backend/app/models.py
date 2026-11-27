@@ -409,6 +409,8 @@ class Candidate(Base):
     profile_resume_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
     profile_resume_type: Mapped[str | None] = mapped_column(String(150), nullable=True)
     source: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    # When the candidate agreed to their data being stored and shared (DPDP Act)
+    consent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     added_by_user_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
@@ -495,6 +497,9 @@ class CandidateSubmission(Base):
     invoice_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     payment_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     billing_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Joining: expected (from the offer) and actual; the replacement window runs from the actual date
+    expected_joining_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    joining_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),
@@ -513,6 +518,9 @@ class CandidateSubmission(Base):
     job: Mapped["Job"] = relationship()
     vendor: Mapped["Vendor | None"] = relationship()
     submitted_by: Mapped["User"] = relationship(foreign_keys=[submitted_by_user_id])
+    interviews: Mapped[list["Interview"]] = relationship(
+        back_populates="submission", cascade="all, delete-orphan", order_by="Interview.scheduled_at",
+    )
     status_history: Mapped[list["CandidateStatusHistory"]] = relationship(
         back_populates="submission",
         cascade="all, delete-orphan",
@@ -598,3 +606,42 @@ class Feedback(Base):
     )
 
     user: Mapped["User | None"] = relationship()
+
+
+class Interview(Base):
+    """One interview round for a submission."""
+
+    __tablename__ = "interviews"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    submission_id: Mapped[int] = mapped_column(
+        ForeignKey("candidate_submissions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    scheduled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    round: Mapped[str] = mapped_column(String(100), nullable=False)
+    mode: Mapped[str] = mapped_column(String(20), nullable=False)  # ONLINE / IN_PERSON / PHONE
+    interviewer: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    location: Mapped[str | None] = mapped_column(String(500), nullable=True)  # meeting link or address
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), server_default=func.now(), nullable=False
+    )
+
+    submission: Mapped["CandidateSubmission"] = relationship(back_populates="interviews")
+
+
+class AuditLog(Base):
+    """Who changed what, and when (status moves, job edits, user changes, invoices...)."""
+
+    __tablename__ = "audit_logs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    organization_id: Mapped[int] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    user_email: Mapped[str | None] = mapped_column(String(320), nullable=True)  # kept if the user is removed
+    action: Mapped[str] = mapped_column(String(60), nullable=False, index=True)
+    summary: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), server_default=func.now(), nullable=False, index=True
+    )

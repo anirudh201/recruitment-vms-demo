@@ -151,6 +151,32 @@ local database by accident.
 
 ---
 
+## Optional extras
+
+### Keep the demo awake, and send the daily alerts (cron-job.org, free)
+
+1. Sign up at https://cron-job.org.
+2. **Keep awake:** create a job for `https://<your-backend>.onrender.com/health`, every 10 minutes. The first sign-in is then no longer slow.
+3. **Daily alerts:** create a second job for `https://<your-backend>.onrender.com/alerts/daily`, once a day (e.g. 09:00). Under *Advanced*, set the method to **POST** and add a header `X-Alerts-Secret` with the value of `ALERTS_SECRET` (Render > backend > Environment). The Super Admin then gets one email listing contracts ending in the next 30 days and invoices unpaid for more than 30 days.
+
+### Email alerts
+
+Fill in `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD` and `SMTP_FROM_EMAIL` on the backend (Gmail: `smtp.gmail.com`, an *app password*; Brevo: `smtp-relay.brevo.com` and its SMTP key). Then:
+
+- the TAS is emailed when a partner (or the public job link) submits a candidate, and when the client gives feedback;
+- the client's logins are emailed when a candidate is sent to them;
+- the Super Admin gets the daily digest above.
+
+Without these settings nothing is sent and everything else works as before.
+
+### Invoices
+
+Set the `COMPANY_*` values (name, address, GSTIN, PAN, bank) on the backend. **Billing > Download invoice** then opens a GST invoice (fee + 18% GST: CGST/SGST in the same state, IGST otherwise) to print or save as PDF.
+
+### Backups
+
+**Activity log > Download backup** saves every table as one Excel file. Uploaded files (CVs, JDs, agreements) are not in it; Neon keeps its own restore history for those.
+
 ## Troubleshooting
 
 | Problem | Fix |

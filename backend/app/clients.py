@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import file_storage
+from app.audit import record
 from app.agreement_parser import parse_agreement
 from app.contracts import ContractType, check_contract
 from app.db_dependencies import get_db
@@ -307,6 +308,7 @@ def update_client(
 
     for field, value in changes.items():
         setattr(client, field, value)
+    record(db, current_user, "client.update", f"Edited client '{client.company_name}': {', '.join(changes)}")
 
     db.commit()
     db.refresh(client)

@@ -1,8 +1,7 @@
 
 import os
-import smtplib
+import threading
 from datetime import datetime, timedelta, timezone
-from email.message import EmailMessage
 
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -13,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.db_dependencies import get_db
 from app.dependencies import get_current_user, require_permission
 from app.models import User
+from app.notify import send_email
 from app.security import (
     JWT_ALGORITHM, JWT_SECRET_KEY,
     create_access_token, hash_password, password_fingerprint, verify_password,
@@ -47,32 +47,50 @@ class MessageResponse(BaseModel):
 
 def _send_reset_email(recipient: str, reset_link: str) -> None:
     """Send a password-reset link using SMTP settings from environment."""
-    host = os.getenv("SMTP_HOST", "").strip()
-    port = int(os.getenv("SMTP_PORT", "587"))
-    username = os.getenv("SMTP_USERNAME", "").strip()
-    password = os.getenv("SMTP_PASSWORD", "")
-    sender = os.getenv("SMTP_FROM_EMAIL", username).strip()
-    use_tls = os.getenv("SMTP_USE_TLS", "true").strip().lower() in {"1", "true", "yes", "on"}
-
-    if not host or not sender:
-        raise RuntimeError("SMTP_HOST and SMTP_FROM_EMAIL must be configured")
-
-    message = EmailMessage()
-    message["Subject"] = "Reset your Recruitment VMS password"
-    message["From"] = sender
-    message["To"] = recipient
-    message.set_content(
+    send_email(
+        recipient,
+        "Reset your Recruitment VMS password",
         "We received a request to reset your Recruitment VMS password.\n\n"
         f"Open this link within 30 minutes to set a new password: {reset_link}\n\n"
-        "If you did not request this, you can ignore this email."
+        "If you did not request this, you can ignore this email.",
     )
 
-    with smtplib.SMTP(host, port, timeout=15) as smtp:
-        if use_tls:
-            smtp.starttls()
-        if username:
-            smtp.login(username, password)
-        smtp.send_message(message)
+
+# Sign-in lockout: after MAX_FAILED_LOGINS wrong passwords for one email, refuse it for LOCKOUT.
+# shortcut: kept in memory, so it resets on restart and is per server process; move to the database
+# if the API ever runs on more than one instance.
+MAX_FAILED_LOGINS = 5
+LOCKOUT = timedelta(minutes=15)
+_failed_logins: dict[str, tuple[int, datetime]] = {}  # email -> (failures, first failure or lock start)
+_failed_lock = threading.Lock()
+
+
+def _locked_minutes(email: str, now: datetime) -> int:
+    with _failed_lock:
+        failures, since = _failed_logins.get(email, (0, now))
+        if now - since >= LOCKOUT:
+            _failed_logins.pop(email, None)
+            return 0
+        if failures < MAX_FAILED_LOGINS:
+            return 0
+        return max(1, int((since + LOCKOUT - now).total_seconds() // 60) + 1)
+
+
+def clear_failed_logins(email: str) -> None:
+    with _failed_lock:
+        _failed_logins.pop(email, None)
+
+
+def _note_failed_login(email: str, now: datetime) -> bool:
+    """Count a wrong password; True when this one locks the account."""
+    with _failed_lock:
+        failures, since = _failed_logins.get(email, (0, now))
+        if now - since >= LOCKOUT:
+            failures, since = 0, now
+        failures += 1
+        # the lock lasts LOCKOUT from the attempt that triggered it
+        _failed_logins[email] = (failures, now if failures == MAX_FAILED_LOGINS else since)
+        return failures == MAX_FAILED_LOGINS
 
 
 @router.post("/forgot-password", response_model=MessageResponse)
@@ -137,6 +155,13 @@ def login(
 ):
 
     normalized_email = str(credentials.email).strip().lower()
+    now = datetime.now(timezone.utc)
+    minutes = _locked_minutes(normalized_email, now)
+    if minutes:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=f"Too many wrong passwords. Try again in {minutes} minute{'s' if minutes != 1 else ''}, or use Forgot password.",
+        )
 
     user = db.scalar(
         select(User).where(User.email == normalized_email)
@@ -146,6 +171,10 @@ def login(
         credentials.password,
         user.password_hash,
     ):
+        if _note_failed_login(normalized_email, now) and user is not None:
+            from app.audit import record
+            record(db, user, "login.locked", f"Sign-in locked for 15 minutes after {MAX_FAILED_LOGINS} wrong passwords: {user.email}")
+            db.commit()
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password",
@@ -164,7 +193,8 @@ def login(
     if blocked:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=blocked)
 
-    user.last_login_at = datetime.now(timezone.utc)
+    clear_failed_logins(normalized_email)
+    user.last_login_at = now
     db.commit()
 
     access_token = create_access_token(user.id)

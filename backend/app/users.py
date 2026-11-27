@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session, selectinload
 from app.db_dependencies import get_db
 from app.dependencies import require_permission
 from app.models import Client, Organization, Role, User, Vendor
+from app.audit import record
 from app.security import hash_password
 
 router = APIRouter(prefix="/users", tags=["User Management"])
@@ -230,6 +231,7 @@ def create_user(
     )
 
     db.add(user)
+    record(db, _current_user, "user.create", f"Created user {email} ({', '.join(sorted(r.name for r in roles))})")
     db.commit()
     db.refresh(user)
 
@@ -314,6 +316,8 @@ def update_user_status(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Super Admin accounts cannot be deactivated",
         )
+    if user.is_active != payload.is_active:
+        record(db, current_user, "user.status", f"{'Activated' if payload.is_active else 'Deactivated'} user {user.email}")
     user.is_active = payload.is_active
     db.commit()
     db.refresh(user)
@@ -347,6 +351,34 @@ def update_user_profile(
             setattr(user, field, clean_profile_text(value, label, limit))
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    record(db, current_user, "user.profile", f"Edited the profile of {user.email}")
     db.commit()
     db.refresh(user)
     return _user_response(user)
+
+
+class AdminPasswordReset(BaseModel):
+    new_password: str = Field(min_length=12)
+
+
+@router.post("/{user_id}/password")
+def admin_reset_password(
+    user_id: int,
+    payload: AdminPasswordReset,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_permission("users.manage")),
+):
+    """Set a temporary password for a user (they should change it from My profile)."""
+    user = db.get(User, user_id)
+    if user is None or (not is_super_admin(current_user) and user.organization_id != current_user.organization_id):
+        raise HTTPException(status_code=404, detail="User not found")
+    if is_super_admin(user) and not is_super_admin(current_user):
+        raise HTTPException(status_code=403, detail="Only a Super Admin can reset a Super Admin's password")
+    if not payload.new_password.strip():
+        raise HTTPException(status_code=422, detail="The password cannot be only spaces.")
+    user.password_hash = hash_password(payload.new_password)
+    record(db, current_user, "user.password_reset", f"Set a temporary password for {user.email}")
+    db.commit()
+    from app.auth import clear_failed_logins
+    clear_failed_logins(user.email)
+    return {"message": f"Temporary password set for {user.email}. Ask them to change it from My profile."}

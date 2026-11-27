@@ -103,6 +103,8 @@ export type CandidateSubmission = {
   resume_file_name?: string | null
   // annual CTC offered, in rupees (used for revenue)
   offered_ctc?: number | null
+  expected_joining_date?: string | null
+  joining_date?: string | null
 }
 
 export type CandidatePermissions = {
@@ -147,6 +149,8 @@ export type SubmitCandidateInput = {
   primary_skills?: string | null
   resume_filename?: string | null
   notes?: string | null
+  // the candidate agreed to their details being stored and shared (needed once per candidate)
+  consent?: boolean
 }
 
 export type CreateJobInput = {
@@ -288,6 +292,11 @@ export async function login(
   if (!response.ok) {
     if (response.status === 401) {
       throw new Error('Invalid email or password.')
+    }
+
+    if (response.status === 429) {
+      const data = await response.json().catch(() => ({}))
+      throw new Error(typeof data?.detail === 'string' ? data.detail : 'Too many wrong passwords. Try again in 15 minutes.')
     }
 
     if (response.status === 403) {
@@ -1075,12 +1084,30 @@ export type BillingItem = {
   payment_date: string | null
   billing_note: string | null
   contacts: BillingContact[]
+  client_address: string | null
+  joining_date: string
+  expected_joining_date: string | null
+  replacement_period: string | null
+  replacement_ends: string | null
+}
+
+// DM&I's own details printed on invoices (COMPANY_* settings on the server)
+export type InvoiceIssuer = {
+  name: string
+  address: string | null
+  gstin: string | null
+  pan: string | null
+  bank_name: string | null
+  bank_account: string | null
+  bank_ifsc: string | null
+  bank_branch: string | null
 }
 
 export type BillingSummary = {
   default_fee_percent: number
   totals: Record<InvoiceStatus, { count: number; amount: number }>
   items: BillingItem[]
+  issuer?: InvoiceIssuer
 }
 
 export function getBilling(token: string): Promise<BillingSummary> {
@@ -1129,4 +1156,115 @@ export function refreshLinkedInFollowers(token: string): Promise<CompanyLinks> {
 // Type the count in by hand (when LinkedIn will not share it)
 export function updateLinkedInFollowers(token: string, followers: number): Promise<CompanyLinks> {
   return sendCandidateRequest<CompanyLinks>('/company/linkedin', token, 'PUT', { followers })
+}
+
+// ---------------------------------------------------------------------------
+// Admin: temporary password, activity log, backup
+// ---------------------------------------------------------------------------
+
+export function adminResetPassword(token: string, userId: number, newPassword: string): Promise<{ message: string }> {
+  return sendCandidateRequest(`/users/${userId}/password`, token, 'POST', { new_password: newPassword })
+}
+
+export type ActivityEntry = { id: number; action: string; summary: string; user_email: string | null; created_at: string }
+export type ActivityPage = { page: number; has_more: boolean; items: ActivityEntry[] }
+
+export function getActivity(token: string, filters: { q?: string; action?: string; page?: number }): Promise<ActivityPage> {
+  const params = new URLSearchParams()
+  if (filters.q?.trim()) params.set('q', filters.q.trim())
+  if (filters.action) params.set('action', filters.action)
+  params.set('page', String(filters.page ?? 1))
+  return request<ActivityPage>(`/audit-logs?${params}`, token)
+}
+
+export function downloadBackup(token: string): Promise<Blob> {
+  return fetchBlob('/audit-logs/backup', token, 'Unable to create the backup')
+}
+
+// ---------------------------------------------------------------------------
+// Candidates: delete on request, joining dates, interviews
+// ---------------------------------------------------------------------------
+
+export function deleteCandidateData(token: string, candidateId: number): Promise<{ message: string }> {
+  return sendCandidateRequest(`/candidates/${candidateId}`, token, 'DELETE')
+}
+
+export function setJoiningDates(
+  token: string,
+  submissionId: number,
+  dates: { expected_joining_date?: string | null; joining_date?: string | null },
+): Promise<CandidateSubmission> {
+  return sendCandidateRequest(`/candidates/submissions/${submissionId}/joining`, token, 'PATCH', dates)
+}
+
+export type InterviewMode = 'ONLINE' | 'IN_PERSON' | 'PHONE'
+export type Interview = {
+  id: number
+  submission_id: number
+  candidate_name: string
+  job_id: number
+  job_title: string
+  client_name: string | null
+  scheduled_at: string
+  round: string
+  mode: InterviewMode
+  interviewer: string | null
+  location: string | null
+  notes: string | null
+}
+export type InterviewInput = Pick<Interview, 'scheduled_at' | 'round' | 'mode' | 'interviewer' | 'location' | 'notes'>
+
+export function getInterviews(token: string, submissionId: number): Promise<Interview[]> {
+  return request<Interview[]>(`/candidates/submissions/${submissionId}/interviews`, token)
+}
+
+export function scheduleInterview(token: string, submissionId: number, input: InterviewInput): Promise<Interview> {
+  return sendCandidateRequest(`/candidates/submissions/${submissionId}/interviews`, token, 'POST', input)
+}
+
+export function cancelInterview(token: string, interviewId: number): Promise<{ message: string }> {
+  return sendCandidateRequest(`/candidates/interviews/${interviewId}`, token, 'DELETE')
+}
+
+export function getUpcomingInterviews(token: string): Promise<Interview[]> {
+  return request<Interview[]>('/candidates/interviews/upcoming', token)
+}
+
+// ---------------------------------------------------------------------------
+// Public job link (no sign-in)
+// ---------------------------------------------------------------------------
+
+export type PublicJob = {
+  title: string
+  location: string
+  work_arrangement: string | null
+  min_experience: number
+  max_experience: number | null
+  qualification: string | null
+  mandatory_skills: string | null
+  preferred_skills: string | null
+  description: string
+}
+
+export function getShareRef(token: string, jobId: number): Promise<{ ref: string; is_open: boolean }> {
+  return request(`/public/share/${jobId}`, token)
+}
+
+export async function getPublicJob(ref: string): Promise<PublicJob> {
+  const response = await fetch(`${API_BASE_URL}/public/jobs/${encodeURIComponent(ref)}`, { headers: { Accept: 'application/json' } })
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok) throw new Error(typeof data.detail === 'string' ? data.detail : `Unable to load the job (${response.status}).`)
+  return data as PublicJob
+}
+
+export async function applyToPublicJob(ref: string, form: FormData): Promise<{ message: string }> {
+  const response = await fetch(`${API_BASE_URL}/public/jobs/${encodeURIComponent(ref)}/apply`, {
+    method: 'POST', headers: { Accept: 'application/json' }, body: form,
+  })
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    const detail = data?.detail
+    throw new Error(typeof detail === 'string' ? detail : Array.isArray(detail) ? 'Please check the highlighted details.' : `Unable to apply (${response.status}).`)
+  }
+  return data as { message: string }
 }

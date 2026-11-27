@@ -5,7 +5,10 @@ The amount follows the same rule as Revenue: annual CTC x the client's fee % (de
 The client's SPOC / HR, Finance and Manager contacts are listed with every row so the
 right people can be reached when the invoice goes out.
 """
-from datetime import date, datetime, timezone
+import calendar
+import os
+import re
+from datetime import date, datetime, timedelta, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -13,6 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
+from app.audit import record
 from app.db_dependencies import get_db
 from app.models import CandidateStatusHistory, CandidateSubmission, Client, Job, User
 from app.revenue import _super_admin, _utc, default_fee_percent
@@ -47,6 +51,32 @@ def _joined_dates(db: Session, ids: list[int]) -> dict[int, datetime]:
     return dates
 
 
+PERIOD = re.compile(r"(\d+)\s*(day|week|month)", re.IGNORECASE)
+
+
+def replacement_ends(joined: date | None, period: str | None) -> date | None:
+    """'90 days' / '3 months' / '12 weeks free replacement' counted from the joining date."""
+    match = PERIOD.search(period or "")
+    if joined is None or match is None:
+        return None
+    count, unit = int(match.group(1)), match.group(2).lower()
+    if unit == "day":
+        return joined + timedelta(days=count)
+    if unit == "week":
+        return joined + timedelta(weeks=count)
+    month = joined.month - 1 + count
+    year, month = joined.year + month // 12, month % 12 + 1
+    return date(year, month, min(joined.day, calendar.monthrange(year, month)[1]))
+
+
+def issuer() -> dict:
+    """DM&I's own details printed on invoices (set COMPANY_* on the server)."""
+    names = ("name", "address", "gstin", "pan", "bank_name", "bank_account", "bank_ifsc", "bank_branch")
+    details = {name: os.getenv(f"COMPANY_{name.upper()}", "").strip() or None for name in names}
+    details["name"] = details["name"] or "DM&I Technologies"
+    return details
+
+
 def _contacts(client: Client | None) -> list[dict]:
     if client is None:
         return []
@@ -67,6 +97,8 @@ def _row(item: CandidateSubmission, joined_at: datetime | None, fallback_fee: fl
     if not ctc:
         ctc, source = 0, "missing"
     fee = float(client.fee_percent) if client is not None and client.fee_percent is not None else fallback_fee
+    joined_on = item.joining_date or (joined_at or _utc(item.updated_at)).date()
+    period = client.replacement_period if client is not None else None
     return {
         "submission_id": item.id,
         "candidate_name": item.candidate.full_name,
@@ -77,6 +109,11 @@ def _row(item: CandidateSubmission, joined_at: datetime | None, fallback_fee: fl
         "client_name": client.company_name if client is not None else "No client linked",
         "payment_terms": client.payment_terms if client is not None else None,
         "gstin": client.gstin if client is not None else None,
+        "client_address": client.address if client is not None else None,
+        "joining_date": joined_on,
+        "expected_joining_date": item.expected_joining_date,
+        "replacement_period": period,
+        "replacement_ends": replacement_ends(joined_on, period),
         "tas_name": job.recruiter.full_name if job.recruiter is not None else None,
         "partner_name": item.vendor.name if item.vendor is not None else None,
         "joined_at": joined_at or _utc(item.updated_at),
@@ -117,7 +154,7 @@ def list_billing(db: Session = Depends(get_db), current_user: User = Depends(_su
     for row in rows:
         totals[row["invoice_status"]]["count"] += 1
         totals[row["invoice_status"]]["amount"] += row["amount"]
-    return {"default_fee_percent": fallback_fee, "totals": totals, "items": rows}
+    return {"default_fee_percent": fallback_fee, "totals": totals, "items": rows, "issuer": issuer()}
 
 
 @router.patch("/{submission_id}")
@@ -151,6 +188,10 @@ def update_billing(
         item.payment_date = None
     if item.payment_date and item.invoice_date and item.payment_date < item.invoice_date:
         raise HTTPException(status_code=422, detail="The payment date cannot be before the invoice date.")
+    record(db, current_user, "billing.update",
+           f"Billing for {item.candidate.full_name} ({item.job.title}): {item.invoice_status}"
+           + (f", invoice {item.invoice_number}" if item.invoice_number else "")
+           + (f", paid {item.payment_date}" if item.payment_date else ""))
     db.commit()
     db.refresh(item)
     return _row(item, _joined_dates(db, [item.id]).get(item.id), default_fee_percent())

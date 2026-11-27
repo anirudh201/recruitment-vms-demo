@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { getBilling, updateBilling, type BillingItem, type BillingSummary, type InvoiceStatus } from '../api/client'
 import { CONTACT_TYPE_LABELS, formatDate } from './contractUtils'
 import { SkeletonCards, Skeleton, Spinner } from './Loading'
+import { openInvoice } from '../invoice'
 
 // Billing (Super Admin): every candidate who has joined, the amount to invoice, the invoice
 // status (To bill -> Invoiced -> Paid) and the client's people to contact for it.
@@ -25,7 +26,7 @@ function dueInfo(item: BillingItem): { label: string; overdue: boolean } | null 
   return { label: `Payment due ${date}`, overdue: false }
 }
 
-function InvoiceEditor({ token, item, onSaved }: { token: string; item: BillingItem; onSaved: (item: BillingItem) => void }) {
+function InvoiceEditor({ token, item, issuer, onSaved }: { token: string; item: BillingItem; issuer?: BillingSummary['issuer']; onSaved: (item: BillingItem) => void }) {
   const [open, setOpen] = useState<null | 'invoice' | 'paid' | 'note'>(null)
   const [number, setNumber] = useState(item.invoice_number ?? '')
   const [invoiceDate, setInvoiceDate] = useState(item.invoice_date ?? today())
@@ -56,6 +57,12 @@ function InvoiceEditor({ token, item, onSaved }: { token: string; item: BillingI
           {item.invoice_status === 'INVOICED' && <button type="button" onClick={() => setOpen('paid')}>Mark paid</button>}
           {item.invoice_status !== 'TO_BILL' && <button type="button" className="bl-secondary" onClick={() => setOpen('invoice')}>Edit invoice</button>}
           <button type="button" className="bl-secondary" onClick={() => setOpen('note')}>{item.billing_note ? 'Edit note' : 'Add note'}</button>
+          {issuer && (
+            <button type="button" className="bl-secondary" title={item.invoice_number ? 'Open the GST invoice to print or save as PDF' : 'A draft: mark it invoiced to add the invoice number'}
+              onClick={() => { if (!openInvoice(item, issuer)) setError('Allow pop-ups for this site to open the invoice.') }}>
+              {item.invoice_number ? 'Download invoice' : 'Preview invoice'}
+            </button>
+          )}
           {item.invoice_status === 'PAID' && (
             <button type="button" className="bl-secondary" disabled={saving} onClick={() => void send({ invoice_status: 'INVOICED', payment_date: null })}>
               {saving ? <><Spinner />Saving…</> : 'Undo paid'}
@@ -206,7 +213,12 @@ export default function BillingPage({ token }: { token: string }) {
                     <span className={`bl-status bl-status-${item.invoice_status.toLowerCase()}`}>{STATUS_LABEL[item.invoice_status]}</span>
                   </div>
                   <dl className="bl-facts">
-                    <div><dt>Joined</dt><dd>{formatDate(item.joined_at)}</dd></div>
+                    <div><dt>Joined</dt><dd>{formatDate(item.joining_date ?? item.joined_at)}</dd></div>
+                    {item.replacement_ends && (
+                      <div><dt>Replacement window</dt><dd className={item.replacement_ends >= today() ? 'bl-warn' : undefined}>
+                        {item.replacement_ends >= today() ? 'Ends' : 'Ended'} {formatDate(item.replacement_ends)}
+                      </dd></div>
+                    )}
                     <div><dt>Annual CTC</dt><dd>{item.ctc ? rupees(item.ctc) : <span className="bl-warn">Not entered</span>}{item.ctc_source === 'job' && <small> (job budget)</small>}</dd></div>
                     <div><dt>Fee</dt><dd>{item.fee_percent}%</dd></div>
                     <div><dt>Amount to bill</dt><dd className="bl-amount">{rupees(item.amount)}</dd></div>
@@ -219,7 +231,7 @@ export default function BillingPage({ token }: { token: string }) {
                   </dl>
                   {due && <p className={`bl-due ${due.overdue ? 'bl-overdue' : ''}`}>{due.label}</p>}
                   {item.billing_note && <p className="bl-note">Note: {item.billing_note}</p>}
-                  <InvoiceEditor key={`${item.submission_id}-${item.invoice_status}-${item.invoice_number}`} token={token} item={item} onSaved={replace} />
+                  <InvoiceEditor key={`${item.submission_id}-${item.invoice_status}-${item.invoice_number}`} token={token} item={item} issuer={data?.issuer} onSaved={replace} />
                 </div>
                 <aside className="bl-contacts" aria-label={`Contacts at ${item.client_name}`}>
                   <h4>Contacts at {item.client_name}</h4>

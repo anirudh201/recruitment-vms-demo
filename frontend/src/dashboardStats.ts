@@ -46,6 +46,9 @@ export type DashboardStats = {
 // The API returns UTC timestamps. If a value arrives without a zone, treat it as UTC too.
 export function parseApiDate(value?: string | null): Date | null {
   if (!value) return null
+  // a plain date (e.g. a joining date) is a calendar day, not an instant
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+  if (day) return new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3]))
   const hasZone = /(Z|[+-]\d{2}:?\d{2})$/i.test(value)
   const date = new Date(hasZone ? value : `${value}Z`)
   return Number.isNaN(date.getTime()) ? null : date
