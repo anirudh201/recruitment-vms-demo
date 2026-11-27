@@ -112,7 +112,7 @@ export default function CompanyCard({ token }: { token: string }) {
           </a>
           <p className="co-meta">
             {refreshing ? <><Spinner />Checking LinkedIn…</>
-              : data.followers === null ? 'Reading the count from LinkedIn…'
+              : data.followers === null ? (notice || data.checked_at ? 'No count yet. Use “Enter by hand” below.' : 'Reading the count from LinkedIn…')
               : data.source === 'linkedin' ? <>Read from LinkedIn {ago(data.read_from_linkedin_at)}{growth ? <> · {growth > 0 ? 'up' : 'down'} since {formatDate(data.previous_updated_at)}</> : null}</>
               : <>Entered by hand {formatDate(data.followers_updated_at)}</>}
           </p>
